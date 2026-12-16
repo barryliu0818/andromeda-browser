@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
             }
             // 下載引擎的通知列進度：第一次開始下載時要求通知權限（拒絕也能下載，只是不顯示通知）
             val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-            val hasDownloads = com.liquid.browser.browser.DownloadEngine.tasks.isNotEmpty()
+            val hasDownloads = com.liquid.browser.browser.DownloadEngine.running > 0
             LaunchedEffect(hasDownloads) {
                 if (hasDownloads && Build.VERSION.SDK_INT >= 33 &&
                     ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED

@@ -38,6 +38,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -69,6 +71,8 @@ class DlTask internal constructor(
     internal val headers: Map<String, String>,
     val isHls: Boolean,
     internal val temp: File,
+    /** 無痕分頁的下載：不寫進下載紀錄、完成時不發通知 */
+    internal val private: Boolean = false,
 ) {
     var name by mutableStateOf(name); internal set
     var status by mutableStateOf(DlStatus.Running); internal set
@@ -103,30 +107,68 @@ class DlTask internal constructor(
  *  - HLS（m3u8）影片：選最高畫質、並行下載片段（支援 AES-128 解密），完成後依序合併成 .ts（fMP4 則為 .mp4）；
  *  - 完成後存到系統「下載」資料夾（Android 10+ 經 MediaStore，不需儲存權限）。
  * 下載期間由 [DownloadService] 前景服務保活並在通知列顯示進度。
- * ponytail: 任務只存在記憶體，App 被系統殺掉後清單不保留（暫存檔仍在 cache），需要時再把任務寫進 Room。
+ * 已完成的項目會記住（[saveDone]），App 被系統關掉後仍在清單裡。
+ * ponytail: 進行中的任務只存在記憶體，App 被系統殺掉後不保留，需要時再把任務寫進 Room。
  */
 object DownloadEngine {
     /** 8 核以上（例如驍龍 8 Elite：2 顆 Oryon 超大核＋6 顆效能核）開 16 條連線，其餘 8 條 */
     val MAX_CONN = if (Runtime.getRuntime().availableProcessors() >= 8) 16 else 8
     private const val MIN_SPLIT = 512 * 1024L
     private const val BUF = 256 * 1024
+    /** 長度未知時的結尾；不能用 Long.MAX_VALUE，[Seg.left] 的 +1 會溢位成負數，變成什麼都沒下載就算完成 */
+    internal const val UNKNOWN_END = Long.MAX_VALUE - 1
 
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var nextId = 1L
     val tasks = mutableStateListOf<DlTask>()
 
-    fun init(context: Context) { if (!::app.isInitialized) app = context.applicationContext }
+    fun init(context: Context) {
+        if (::app.isInitialized) return
+        app = context.applicationContext
+        restoreDone()
+    }
+
+    private val prefs get() = app.getSharedPreferences("downloads", Context.MODE_PRIVATE)
+
+    /** 記住已完成的下載（最多 200 筆，不含無痕） */
+    private fun saveDone() {
+        val arr = JSONArray()
+        tasks.toList().filter { it.status == DlStatus.Done && !it.private && it.saved != null }.take(200).forEach {
+            arr.put(JSONObject().put("name", it.name).put("uri", it.saved.toString()).put("size", it.total.coerceAtLeast(it.done)).put("hls", it.isHls))
+        }
+        prefs.edit().putString("done", arr.toString()).apply()
+    }
+
+    private fun restoreDone() {
+        val arr = runCatching { JSONArray(prefs.getString("done", "[]")) }.getOrNull() ?: return
+        // 用負的編號，不會和這次新下載的編號重複
+        val old = (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            DlTask(-1L - i, "", o.getString("name"), emptyMap(), o.optBoolean("hls"), File(app.cacheDir, "dl/none")).apply {
+                total = o.optLong("size"); done = total; saved = Uri.parse(o.getString("uri")); status = DlStatus.Done
+            }
+        }
+        tasks.addAll(old)
+        // 已經在別處被刪掉的檔案不再列出
+        scope.launch {
+            val gone = old.filter { t ->
+                val e = runCatching { app.contentResolver.openFileDescriptor(t.saved!!, "r")?.close() }.exceptionOrNull()
+                e is java.io.FileNotFoundException || e is SecurityException
+            }
+            if (gone.isNotEmpty()) withContext(Dispatchers.Main) { tasks.removeAll(gone); saveDone() }
+        }
+    }
 
     val running get() = tasks.count { it.status == DlStatus.Running }
 
-    fun enqueue(url: String, fileName: String, headers: Map<String, String>): DlTask? {
+    fun enqueue(url: String, fileName: String, headers: Map<String, String>, private: Boolean = false): DlTask? {
         if (!url.startsWith("http")) return null
         val hls = url.substringBefore('?').lowercase().endsWith(".m3u8")
         val name = sanitize(if (hls) fileName.substringBeforeLast('.') + ".ts" else fileName)
         val id = nextId++
         val temp = File(app.cacheDir, "dl/$id").apply { parentFile?.mkdirs() }
-        val task = DlTask(id, url, name, headers.filterValues { it.isNotBlank() }, hls, temp)
+        val task = DlTask(id, url, name, headers.filterValues { it.isNotBlank() }, hls, temp, private)
         tasks.add(0, task)
         start(task)
         return task
@@ -145,12 +187,14 @@ object DownloadEngine {
         scope.launch { t.temp.deleteRecursively() }
     }
 
-    fun clearFinished() = tasks.removeAll { it.status == DlStatus.Done }
+    fun clearFinished() { tasks.removeAll { it.status == DlStatus.Done }; saveDone() }
 
     /** 刪除已下載的檔案（從手機的「下載」資料夾移除）並移出清單 */
     fun deleteFile(t: DlTask) {
         tasks.remove(t)
+        saveDone()
         val uri = t.saved ?: return
+        app.getSystemService(NotificationManager::class.java).cancel(DONE_TAG, uri.hashCode())
         scope.launch {
             runCatching {
                 if (Build.VERSION.SDK_INT >= 29) app.contentResolver.delete(uri, null, null)
@@ -163,15 +207,58 @@ object DownloadEngine {
     /** 影片交給內建播放器（由 BrowserViewModel 設定）；回傳 false 時改用系統的開啟方式 */
     var videoOpener: ((DlTask) -> Boolean)? = null
 
+    private fun mimeOf(t: DlTask) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(t.name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+
+    private fun viewIntent(uri: Uri, mime: String) = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /** 把檔案本身（不是網址）交給系統分享面板：微信、釘釘等由這裡取得讀取權限 */
+    private fun shareIntent(list: List<DlTask>): Intent? {
+        val files = list.filter { it.saved != null }
+        if (files.isEmpty()) return null
+        val mimes = files.map { mimeOf(it) }.distinct()
+        val type = mimes.singleOrNull() ?: mimes.map { it.substringBefore('/') }.distinct().singleOrNull()?.let { "$it/*" } ?: "*/*"
+        val send = if (files.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, files[0].saved)
+        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files.map { it.saved!! }))
+        send.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // 明確放進 ClipData：分享面板才讀得到檔名與縮圖，接收的 App 也靠它拿到每個檔案的讀取權限
+        send.clipData = android.content.ClipData.newUri(app.contentResolver, files[0].name, files[0].saved).apply {
+            files.drop(1).forEach { addItem(android.content.ClipData.Item(it.saved)) }
+        }
+        return Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    fun share(context: Context, list: List<DlTask>) {
+        runCatching { context.startActivity(shareIntent(list) ?: return) }
+    }
+
+    private const val DONE_TAG = "done"
+
+    /** 下載完成的通知：點一下開啟，也可以直接分享 */
+    private fun notifyDone(t: DlTask) {
+        val uri = t.saved ?: return
+        val nm = app.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("downloads_done", t("下載完成"), NotificationManager.IMPORTANCE_LOW))
+        val code = uri.hashCode()
+        fun pending(i: Intent) = PendingIntent.getActivity(app, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(
+            DONE_TAG, code,
+            Notification.Builder(app, "downloads_done")
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(t.name).setContentText(t("下載完成")).setAutoCancel(true)
+                .setContentIntent(pending(viewIntent(uri, mimeOf(t))))
+                .addAction(Notification.Action.Builder(null, t("分享"), pending(shareIntent(listOf(t))!!)).build())
+                .build(),
+        )
+    }
+
     fun open(context: Context, t: DlTask) {
         val uri = t.saved ?: return
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(t.name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+        val mime = mimeOf(t)
         // 下載好的影片（含 HLS 合併後的 .mp4／.ts）用內建播放器開
         val video = mime.startsWith("video/") || t.isHls || t.name.substringAfterLast('.', "").lowercase() in setOf("mp4", "m4v", "mkv", "webm", "ts", "mov")
         if (video && videoOpener?.invoke(t) == true) return
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        runCatching { context.startActivity(viewIntent(uri, mime)) }
     }
 
     private fun start(t: DlTask) {
@@ -184,7 +271,9 @@ object DownloadEngine {
                 if (t.isHls) runHls(t) else runHttp(t)
                 t.connections = 0
                 export(t)
+                publish(t)
                 t.status = DlStatus.Done
+                if (!t.private) { saveDone(); runCatching { notifyDone(t) } }
             } catch (e: CancellationException) {
                 if (!t.canceled) t.status = DlStatus.Paused
             } catch (e: Exception) {
@@ -235,7 +324,7 @@ object DownloadEngine {
                 ?: probe.contentLengthLong.takeIf { it > 0 } ?: -1
             // 伺服器給的檔名（Content-Disposition）優先
             probe.getHeaderField("Content-Disposition")?.let { cd ->
-                android.webkit.URLUtil.guessFileName(t.url, cd, probe.contentType).takeIf { it.isNotBlank() }?.let { t.name = sanitize(it) }
+                Downloads.fileName(t.url, cd, probe.contentType).takeIf { it.isNotBlank() }?.let { t.name = sanitize(it) }
             }
             probe.disconnect()
             t.total = total
@@ -246,11 +335,11 @@ object DownloadEngine {
                 for (i in 0 until n) t.segs += Seg(i * size, if (i == n - 1) total - 1 else (i + 1) * size - 1)
                 RandomAccessFile(t.temp, "rw").use { it.setLength(total) }
             } else {
-                t.segs += Seg(0, Long.MAX_VALUE)
+                t.segs += Seg(0, UNKNOWN_END)
             }
         } else if (!t.ranged) {
             // 不支援續傳的伺服器只能從頭再來
-            t.segs.clear(); t.segs += Seg(0, Long.MAX_VALUE); t.bytes.set(0)
+            t.segs.clear(); t.segs += Seg(0, UNKNOWN_END); t.bytes.set(0)
         }
         val workers = if (t.ranged) MAX_CONN else 1
         repeat(workers) {
@@ -284,6 +373,8 @@ object DownloadEngine {
         val buf = ByteArray(BUF)
         while (seg.left > 0) {
             currentCoroutineContext().ensureActive()
+            // 不能分段：每次重試伺服器都從頭給，所以也從頭寫
+            if (!t.ranged) { seg.pos = 0; t.bytes.set(0); raf.setLength(0) }
             try {
                 val conn = connect(t.url, t.headers, if (t.ranged) "bytes=${seg.pos}-${seg.end}" else null)
                 try {

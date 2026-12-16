@@ -24,6 +24,7 @@ import com.liquid.browser.core.Motion
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -482,11 +483,21 @@ fun DownloadsContent(tone: Tone) {
     val accent = accent
     val context = LocalContext.current
     val active = DownloadEngine.tasks.filter { it.status == DlStatus.Running }
+    // 長按已完成的項目進入多選，一次分享多個檔案
+    var picked by remember { mutableStateOf(emptySet<Long>()) }
+    val chosen = DownloadEngine.tasks.filter { it.id in picked }
+    androidx.activity.compose.BackHandler(chosen.isNotEmpty()) { picked = emptySet() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 48.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(t("下載項目"), Modifier.weight(1f), color = tone.content, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                if (DownloadEngine.tasks.any { it.status == DlStatus.Done }) TextButton(t("清除已完成"), accent) { DownloadEngine.clearFinished() }
+                Text(
+                    if (chosen.isEmpty()) t("下載項目") else t("已選取 %1\$s 項", chosen.size),
+                    Modifier.weight(1f), color = tone.content, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                )
+                if (chosen.isNotEmpty()) {
+                    TextButton(t("取消"), accent) { picked = emptySet() }
+                    TextButton(t("分享"), accent) { DownloadEngine.share(context, chosen); picked = emptySet() }
+                } else if (DownloadEngine.tasks.any { it.status == DlStatus.Done }) TextButton(t("清除已完成"), accent) { DownloadEngine.clearFinished() }
             }
             // 總覽：進行中的數量與總速度
             Text(
@@ -495,11 +506,11 @@ fun DownloadsContent(tone: Tone) {
                 Modifier.padding(top = 2.dp, bottom = 8.dp), color = Palette.Gray, fontSize = 13.sp,
             )
         }
-        downloadItems(tone, accent)
+        downloadItems(tone, accent, chosen.mapTo(HashSet()) { it.id }) { id -> picked = if (id in picked) picked - id else picked + id }
     }
 }
 
-fun LazyListScope.downloadItems(tone: Tone, accent: Color) {
+private fun LazyListScope.downloadItems(tone: Tone, accent: Color, picked: Set<Long>, onPick: (Long) -> Unit) {
     val tasks = DownloadEngine.tasks
     if (tasks.isEmpty()) {
         item { DownloadsEmpty(tone) }
@@ -508,11 +519,11 @@ fun LazyListScope.downloadItems(tone: Tone, accent: Color) {
     val (done, ongoing) = tasks.partition { it.status == DlStatus.Done }
     if (ongoing.isNotEmpty()) {
         item(key = "h_on") { GroupLabel(t("進行中"), tone) }
-        items(ongoing, key = { it.id }) { t -> DownloadCard(t, tone, accent, Modifier.animateItem()) }
+        items(ongoing, key = { it.id }) { t -> DownloadCard(t, tone, accent, Modifier.animateItem(), picked, onPick) }
     }
     if (done.isNotEmpty()) {
         item(key = "h_done") { GroupLabel(t("已完成"), tone) }
-        items(done, key = { it.id }) { t -> DownloadCard(t, tone, accent, Modifier.animateItem()) }
+        items(done, key = { it.id }) { t -> DownloadCard(t, tone, accent, Modifier.animateItem(), picked, onPick) }
     }
 }
 
@@ -552,15 +563,21 @@ private fun fileKind(t: DlTask): Pair<String, Color> {
  * 下方左側大小、右側速度與剩餘時間。取消需要再點一次確認（會刪掉已下載的部分）。
  */
 @Composable
-private fun DownloadCard(t: DlTask, tone: Tone, accent: Color, modifier: Modifier) {
+private fun DownloadCard(t: DlTask, tone: Tone, accent: Color, modifier: Modifier, picked: Set<Long>, onPick: (Long) -> Unit) {
     val context = LocalContext.current
     val red = Color(0xFFFF3B30)
     val (icon, kindColor) = fileKind(t)
     val finished = t.status == DlStatus.Done
+    val selecting = picked.isNotEmpty()
+    val selected = t.id in picked
     Column(
         modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp))
-            .background(tone.content.copy(alpha = 0.05f))
-            .clickable(enabled = finished, onClickLabel = t("開啟檔案")) { DownloadEngine.open(context, t) }
+            .background(if (selected) accent.copy(alpha = 0.14f) else tone.content.copy(alpha = 0.05f))
+            .combinedClickable(
+                enabled = finished, onClickLabel = t(if (selecting) "選取" else "開啟檔案"),
+                onLongClickLabel = t("選取"), onLongClick = { onPick(t.id) },
+            ) { if (selecting) onPick(t.id) else DownloadEngine.open(context, t) }
+            .then(if (selecting) Modifier.semantics { this.selected = selected } else Modifier)
             .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -578,6 +595,7 @@ private fun DownloadCard(t: DlTask, tone: Tone, accent: Color, modifier: Modifie
             ) {
                 androidx.compose.animation.Crossfade(justDone, animationSpec = Motion.timed(), label = "done") { d ->
                     if (d) Sym("check_circle", Color(0xFF34C759), 24.dp)
+                    else if (selected) Sym("check_circle", accent, 24.dp)
                     else Sym(if (t.status == DlStatus.Failed) "error" else icon, if (t.status == DlStatus.Failed) red else kindColor, 22.dp)
                 }
             }
@@ -594,14 +612,15 @@ private fun DownloadCard(t: DlTask, tone: Tone, accent: Color, modifier: Modifie
                 color = if (t.status == DlStatus.Running) tone.content else Palette.Gray,
                 style = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
             )
-            when (t.status) {
+            if (!selecting) when (t.status) {
                 DlStatus.Running -> RowButton("pause", t("暫停"), tone) { DownloadEngine.pause(t) }
                 DlStatus.Paused -> RowButton("play_arrow", t("繼續"), tone) { DownloadEngine.resume(t) }
                 DlStatus.Failed -> RowButton("refresh", t("重試"), tone) { DownloadEngine.resume(t) }
-                DlStatus.Done -> RowButton("open_in_new", t("開啟"), tone) { DownloadEngine.open(context, t) }
+                DlStatus.Done -> RowButton("ios_share", t("分享"), tone) { DownloadEngine.share(context, listOf(t)) }
             }
             // 完成的項目：刪除檔案；未完成：取消下載。兩者都會刪掉資料，要再點一次確認
-            if (finished) ConfirmButton("delete", t("刪除？"), t("刪除檔案"), tone, red) { DownloadEngine.deleteFile(t) }
+            if (selecting) Unit
+            else if (finished) ConfirmButton("delete", t("刪除？"), t("刪除檔案"), tone, red) { DownloadEngine.deleteFile(t) }
             else ConfirmButton("close", t("取消？"), t("取消下載"), tone, red) { DownloadEngine.cancel(t) }
         }
         if (!finished && t.status != DlStatus.Failed) {

@@ -337,7 +337,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
     override fun onGmNotify(title: String, text: String) { showToast(if (text.isBlank()) title else "$title：$text") }
 
     override fun onGmDownload(tab: Tab, url: String, name: String) {
-        val task = download(tab, url, name.ifBlank { android.webkit.URLUtil.guessFileName(url, null, null) })
+        val task = download(tab, url, name.ifBlank { Downloads.fileName(url, null, null) })
         showToast(if (task != null) t("開始下載「%1\$s」", task.name) else t("無法下載此類型的檔案"))
     }
 
@@ -811,13 +811,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
 
     override fun onDownload(tab: Tab, url: String, userAgent: String, contentDisposition: String?, mime: String?) {
         // 擴充功能套件（Firefox .xpi、Chrome .crx）：直接問要不要安裝，不存成檔案
-        val name = android.webkit.URLUtil.guessFileName(url, contentDisposition, mime)
+        val name = Downloads.fileName(url, contentDisposition, mime)
         if (!tab.incognito && (mime == "application/x-xpinstall" || mime == "application/x-chrome-extension" || name.endsWith(".xpi") || name.endsWith(".crx"))) {
             offeredExt.remove(url)
             onExtensionOffer(tab, url)
             if (extOffer?.second == url) return
         }
-        val task = download(tab, url, android.webkit.URLUtil.guessFileName(url, contentDisposition, mime), userAgent)
+        val task = download(tab, url, Downloads.fileName(url, contentDisposition, mime), userAgent)
         showToast(if (task != null) t("開始下載「%1\$s」", task.name) else t("無法下載此類型的檔案"))
         // 只為了下載而開的分頁（沒有任何頁面內容）直接關掉，不留空白分頁
         if (!tab.canGoBack && tab.title.isBlank() && tabs.size > 1) viewModelScope.launch { delay(300); close(tab) }
@@ -908,7 +908,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
     }
 
     fun saveImage(tab: Tab, url: String) {
-        val task = download(tab, url, android.webkit.URLUtil.guessFileName(url, null, null))
+        val task = download(tab, url, Downloads.fileName(url, null, null))
         showToast(if (task != null) t("已開始儲存圖片") else t("無法儲存這張圖片"))
     }
 
@@ -921,6 +921,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
                 "Cookie" to Downloads.cookieManager(tab.incognito).getCookie(url).orEmpty(),
                 "Referer" to tab.url.takeIf { it.startsWith("http") }.orEmpty(),
             ),
+            private = tab.incognito,
         )
 
     private val translateScript: String by lazy { getApplication<Application>().assets.open("translate.js").bufferedReader().use { it.readText() } }
@@ -1355,6 +1356,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
         val task = DownloadEngine.enqueue(
             req.url, "${videoBaseName(req.title)}.$ext",
             mapOf("User-Agent" to req.userAgent, "Cookie" to req.cookies.orEmpty(), "Referer" to req.referer.orEmpty()),
+            private = current?.incognito == true,
         )
         showToast(if (task != null) t("開始下載影片「%1\$s」", task.name) else t("這段影片無法下載"))
     }
