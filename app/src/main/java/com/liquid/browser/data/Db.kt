@@ -73,9 +73,6 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE isFolder = 0 AND (title LIKE '%' || :q || '%' OR url LIKE '%' || :q || '%') LIMIT :limit")
     suspend fun search(q: String, limit: Int = 4): List<Bookmark>
 
-    @Query("SELECT * FROM bookmarks WHERE isFolder = 1 ORDER BY title")
-    fun folders(): Flow<List<Bookmark>>
-
     @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE url = :url)")
     fun isBookmarked(url: String): Flow<Boolean>
 

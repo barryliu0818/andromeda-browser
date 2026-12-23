@@ -735,7 +735,7 @@ fun BrowserScreen(vm: BrowserViewModel) {
                                     Sym("translate", accent, 20.dp)
                                     AnimatedContent(working, transitionSpec = { fadeIn(Motion.timed()) togetherWith fadeOut(Motion.timed()) }, label = "tr") { w ->
                                         Text(
-                                            if (w) t("翻譯中 %1\$s/%2\$s", tab.trDone, tab.trSent) else "${vm.settings.value.translateTarget.label}・${vm.activeTranslateEngine().label.substringBefore('（')}",
+                                            if (w) t("翻譯中 %1\$s/%2\$s", tab.trDone, tab.trSent) else "${settings.translateTarget.label}・${vm.activeTranslateEngine().label.substringBefore('（')}",
                                             Modifier.padding(start = 6.dp), color = tone.content, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                                         )
                                     }

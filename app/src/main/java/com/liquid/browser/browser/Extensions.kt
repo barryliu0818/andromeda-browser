@@ -24,7 +24,11 @@ import java.util.zip.ZipInputStream
  */
 object Extensions {
     /** main：在網頁本身的環境執行（world: MAIN），不給 chrome.* */
-    class Script(val matches: List<Regex>, val excludes: List<Regex>, val js: String, val css: String, val runAt: String, val allFrames: Boolean, val main: Boolean = false)
+    class Script(
+        val matches: List<Regex>, val excludes: List<Regex>, val js: String, val css: String, val runAt: String, val allFrames: Boolean, val main: Boolean = false,
+        /** 只在這些網站執行（WebView 的來源規則）；null＝所有網站，或規則太廣沒辦法先篩 */
+        val origins: Set<String>? = null,
+    )
 
     class Ext(
         val id: String, val name: String, val version: String, val description: String,
@@ -291,9 +295,6 @@ object Extensions {
         return false
     }
 
-    /** 這個擴充的資料夾名稱（使用者腳本的 GM 儲存也用它當腳本代號） */
-    fun sidOf(ext: Ext) = dirName(ext.id)
-
     private fun dirName(id: String) = java.security.MessageDigest.getInstance("SHA-1").digest(id.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
     private fun download(url: String): ByteArray {
@@ -348,7 +349,7 @@ object Extensions {
             val runAt = when (m["run-at"]?.firstOrNull()) { "document-start" -> "document_start"; "document-idle" -> "document_idle"; else -> "document_end" }
             return Ext(
                 id, m["name"]?.firstOrNull().orEmpty(), m["version"]?.firstOrNull().orEmpty(), m["description"]?.firstOrNull().orEmpty(),
-                true, meta.optString("source"), listOf(Script(matches, excludes, text, "", runAt, m.containsKey("noframes").not())),
+                true, meta.optString("source"), listOf(Script(matches, excludes, text, "", runAt, m.containsKey("noframes").not(), origins = originsOf(m["match"].orEmpty() + m["include"].orEmpty()))),
                 JSONObject(), JSONObject().put("name", m["name"]?.firstOrNull()).put("version", m["version"]?.firstOrNull()), enabled, uuid,
             )
         }
@@ -362,7 +363,7 @@ object Extensions {
                 cs.optJSONArray("exclude_matches").strings().mapNotNull(::matchPattern) + cs.optJSONArray("exclude_globs").strings().mapNotNull(::globOrRegex),
                 cs.optJSONArray("js").strings().joinToString("\n;\n", transform = ::file),
                 cs.optJSONArray("css").strings().joinToString("\n", transform = ::file),
-                cs.optString("run_at", "document_idle"), cs.optBoolean("all_frames"), cs.optString("world") == "MAIN",
+                cs.optString("run_at", "document_idle"), cs.optBoolean("all_frames"), cs.optString("world") == "MAIN", originsOf(cs.optJSONArray("matches").strings()),
             )
         }
         // chrome.scripting.registerContentScripts 註冊的（格式同 Chrome 的 RegisteredContentScript）
@@ -372,7 +373,7 @@ object Extensions {
                 cs.optJSONArray("excludeMatches").strings().mapNotNull(::matchPattern),
                 cs.optJSONArray("js").strings().joinToString("\n;\n", transform = ::file),
                 cs.optJSONArray("css").strings().joinToString("\n", transform = ::file),
-                cs.optString("runAt", "document_idle"), cs.optBoolean("allFrames"), cs.optString("world") == "MAIN",
+                cs.optString("runAt", "document_idle"), cs.optBoolean("allFrames"), cs.optString("world") == "MAIN", originsOf(cs.optJSONArray("matches").strings()),
             )
         }
         return Ext(
@@ -434,14 +435,46 @@ object Extensions {
     // ---------- 注入 ----------
 
     /**
-     * 開頁腳本：每個頁面（含 iframe）載入時執行，依網址比對跑對應的擴充；沒有啟用的擴充回傳 null。
-     * ponytail: 所有擴充的程式碼都帶進每個頁面再比對網址，擴充很多（數 MB）時每頁多一點解析成本；要更省再改成依網域分組註冊
+     * 開頁腳本：頁面（含 iframe）載入時執行，依網址比對跑對應的擴充。依「適用的網站」分組，各組只註冊到自己的網站
+     * （來源規則 → 腳本）：只給 YouTube 用的擴充不會讓每個頁面、每個廣告框架都多解析幾 MB。
+     * ponytail: 適用所有網站的擴充（沉浸式翻譯、Dark Reader）還是每頁都帶，Chrome 也是；差別是 Chrome 有編譯快取
      */
-    fun documentStartScript(): String? {
-        val active = list.filter { it.enabled && it.works && it.scripts.isNotEmpty() }
-        if (active.isEmpty()) return null
+    fun documentStartScripts(): List<Pair<Set<String>, String>> {
+        // 每開一個分頁都要用到，數 MB 的字串只在擴充有變動時重組
+        val key = listOf(list.toList(), asTampermonkey)
+        built?.let { if (it.first == key) return it.second }
+        val groups = list.filter { it.enabled && it.works && it.scripts.isNotEmpty() }.groupBy(::rulesOf).map { (rules, exts) -> rules to groupScript(rules, exts) }
+        built = key to groups
+        return groups
+    }
+    private var built: Pair<Any, List<Pair<Set<String>, String>>>? = null
+
+    private val ANYWHERE = setOf("*")
+
+    /** 整個擴充適用的網站：同一個擴充的內容腳本共用監聽器，不能拆到不同組 */
+    private fun rulesOf(ext: Ext): Set<String> {
+        val all = ext.scripts.filter { it.matches.isNotEmpty() }.map { it.origins ?: return ANYWHERE }.flatten().toSet()
+        return if (all.isEmpty() || all.size > 200) ANYWHERE else all
+    }
+
+    /** 組的代號：同一頁可能有好幾組，標記與取 API 的函式名稱要分開 */
+    private fun groupTag(rules: Set<String>) = Integer.toHexString(rules.hashCode())
+
+    /**
+     * 比對樣式 → WebView 的來源規則。只收看得出固定網域的寫法；其他（<all_urls>、萬用網域、正規表示式、IP、有連接埠）回傳 null＝到處註冊，
+     * 真正要不要執行仍由腳本開頭的網址比對決定，所以寧可放寬
+     */
+    internal fun originsOf(patterns: List<String>): Set<String>? = patterns.flatMap { p ->
+        val m = Regex("^(\\*|https?|https?\\*)://(\\*\\.)?((?:[a-z0-9_-]+\\.)+[a-z][a-z0-9-]*)/", RegexOption.IGNORE_CASE).find(p.trim()) ?: return null
+        val host = m.groupValues[3].lowercase()
+        val schemes = when (m.groupValues[1].lowercase()) { "http" -> listOf("http"); "https" -> listOf("https"); else -> listOf("https", "http") }
+        schemes.flatMap { s -> if (m.groupValues[2].isEmpty()) listOf("$s://$host") else listOf("$s://$host", "$s://*.$host") }
+    }.toSet()
+
+    private fun groupScript(rules: Set<String>, active: List<Ext>): String {
+        val tag = groupTag(rules)
         return buildString {
-            append("(function(){if(window.__oreaExt)return;window.__oreaExt=1;var u=location.href,top=window.top===window;")
+            append("(function(){if(window.__oreaExt$tag)return;window.__oreaExt$tag=1;var u=location.href,top=window.top===window;")
             // Trusted Types（YouTube 等網站開著）：Chrome 的擴充在獨立的環境執行、不受網頁限制；Orea 的在網頁裡執行，
             // 有擴充要跑的網頁先放一個照單全收的預設政策（網頁沒設預設政策、CSP 也允許時），擴充設 innerHTML 等才不會被擋
             append("var TT=0;function tt(){if(TT)return;TT=1;try{if(window.trustedTypes&&!trustedTypes.defaultPolicy){var p=function(s){return s};trustedTypes.createPolicy('default',{createHTML:p,createScript:p,createScriptURL:p})}}catch(e){}}")
@@ -454,7 +487,7 @@ object Extensions {
                 append("var X={};function ch(s,f){return X[s]||(X[s]=__oreaMkChrome(f,function(d){O.send({type:'ext',sid:s,d:d})},function(h){O.on('ext:'+s,function(m){h(m.d)})}))}")
                 append(GLOBAL_PROXY)
                 // 擴充用 import() 載入自己的模組（模組在網頁的全域執行，拿不到內容腳本的 chrome）：模組開頭會用這次開 App 的金鑰跟這裡拿（見 [resource]）
-                append("var K={};try{Object.defineProperty(window,'__oreaApi',{value:function(k){return K[k]}})}catch(e){}")
+                append("var K={};try{Object.defineProperty(window,'__oreaApi$tag',{value:function(k){return K[k]}})}catch(e){}")
             }
             append("function when(r,f){if(r==='document_start')return f();var go=function(){r==='document_idle'?setTimeout(f,0):f()};")
             append("document.readyState==='loading'?document.addEventListener('DOMContentLoaded',go,{once:true}):go()}")
@@ -633,7 +666,8 @@ return[info,GM,add,get,set,del,keys,xhr,open,clip,reg,unreg,note,dl,resT,resU,ad
         if (bySid(sid)?.let { it.enabled && !it.userScript } != true) return null
         val text = f.readText()
         if (!ES_MODULE.containsMatchIn(text)) return null
-        return "const{c:chrome,b:browser,g:globalThis}=(typeof __oreaApi==='function'&&__oreaApi(" + JSONObject.quote(moduleKey(sid)) + "))||{};" + text
+        val api = "__oreaApi" + groupTag(rulesOf(bySid(sid) ?: return null))
+        return "const{c:chrome,b:browser,g:globalThis}=(typeof $api==='function'&&$api(" + JSONObject.quote(moduleKey(sid)) + "))||{};" + text
     }
     private val ES_MODULE = Regex("""(^|[\n;}])\s*(export\s*[{*]|export\s+(default|const|let|var|function|class|async)\b|import\s*[{*"']|import\s+\w)""")
 

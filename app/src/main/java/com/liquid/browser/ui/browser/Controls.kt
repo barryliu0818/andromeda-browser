@@ -312,8 +312,10 @@ private fun DownloadIndicator(tone: Tone, alpha: () -> Float, onClick: () -> Uni
 @Composable
 internal fun TabsIcon(count: Int, color: Color, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
+    // 數字是圖示的一部分（方框固定 17dp）：不跟系統字體放大，否則會超出方框被裁掉
+    val density = androidx.compose.ui.platform.LocalDensity.current
     fun label(n: Int) = if (n > 99) "∞" else "$n"
-    fun style(l: String) = TextStyle(color = color, fontSize = if (l.length > 1) 10.sp else 11.sp, fontWeight = FontWeight.SemiBold)
+    fun style(l: String) = TextStyle(color = color, fontSize = with(density) { (if (l.length > 1) 10.dp else 11.dp).toSp() }, fontWeight = FontWeight.SemiBold)
     // 數字改變時滾動：增加時新數字從下方滾上來、減少時從上方滾下來
     var shown by remember { mutableIntStateOf(count) }
     var prev by remember { mutableIntStateOf(count) }

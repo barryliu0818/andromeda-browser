@@ -338,10 +338,6 @@ private fun EmptyState(icon: String, title: String, hint: String, tone: Tone) {
     }
 }
 
-@Composable
-private fun EmptyNote(text: String) =
-    Text(text, Modifier.fillMaxWidth().padding(vertical = 32.dp), color = Palette.Gray, fontSize = 15.sp)
-
 /** 書籤資料夾命名／重新命名的行內輸入框。 */
 @Composable
 private fun NameField(initial: String, content: Color, onDone: (String) -> Unit) {

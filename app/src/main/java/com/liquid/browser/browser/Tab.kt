@@ -186,7 +186,7 @@ class Tab(
     var asIPhone = identifyAsIPhone
         private set
     private var iosShim: ScriptHandler? = null
-    private var extHandler: ScriptHandler? = null
+    private var extHandlers: List<ScriptHandler> = emptyList()
     private var shieldsHandler: ScriptHandler? = null
     /** HTTPS 升級後的網址（連不上時退回 http 用） */
     private var upgraded: String? = null
@@ -219,12 +219,14 @@ class Tab(
 
     /** 擴充功能的開頁腳本（安裝、移除、開關後重新註冊）。無痕分頁不跑擴充，跟 Firefox 的預設一樣 */
     fun applyExtensions() {
-        extHandler?.remove()
-        extHandler = null
+        extHandlers.forEach { it.remove() }
+        extHandlers = emptyList()
         val w = web ?: return
         if (incognito || legacyInject) return
-        val js = Extensions.documentStartScript() ?: return
-        extHandler = WebViewCompat.addDocumentStartJavaScript(w, js, setOf("*"))
+        extHandlers = Extensions.documentStartScripts().map { (rules, js) ->
+            // 核心不接受某條規則時退回到處註冊（腳本自己還會比對網址）
+            runCatching { WebViewCompat.addDocumentStartJavaScript(w, js, rules) }.getOrElse { WebViewCompat.addDocumentStartJavaScript(w, js, setOf("*")) }
+        }
     }
     /** 目前實際套用的是否為 Apple 身分（個別網站例外時與 asIPhone 不同） */
     // 目前套用的身分（Apple？／桌面？）：換到身分不同的網站前要先切換
@@ -531,7 +533,7 @@ class Tab(
                 }
                 if (listener.adBlockFor(pageHost)) view.evaluateJavascript(AdBlocker.cosmeticJs(u), null)
                 // 舊版 WebView 沒有開頁腳本：擴充改在這裡注入（只有最上層頁面）
-                if (legacyInject && !incognito) Extensions.documentStartScript()?.let { view.evaluateJavascript(it, null) }
+                if (legacyInject && !incognito) Extensions.documentStartScripts().forEach { (_, js) -> view.evaluateJavascript(js, null) }
                 if (legacyInject && listener.shields()) view.evaluateJavascript(Shields.fingerprintJs, null)
                 if (legacyInject) view.evaluateJavascript(geoApproxScript(SitePermissionStore.approxOrigins(incognito)), null)
                 listener.onPageStart(this@Tab)
@@ -1162,7 +1164,7 @@ class Tab(
         web = null
         (w.parent as? ViewGroup)?.removeView(w)
         runCatching { w.destroy() }
-        iosShim = null; extHandler = null; shieldsHandler = null; geoHandler = null
+        iosShim = null; extHandlers = emptyList(); shieldsHandler = null; geoHandler = null
         appliedIdentity = null
         legacyInject = false
         pageShots.clear()

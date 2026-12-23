@@ -1,5 +1,6 @@
 package com.liquid.browser.ui.glass
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
@@ -324,12 +325,13 @@ fun GlassMenuHost(state: MenuState, haze: HazeState, tone: Tone) {
 }
 @Composable
 private fun MenuRow(item: MenuItem, tone: Tone, modifier: Modifier, onClick: () -> Unit) {
-    val color = if (item.destructive) Color(0xFFFF3B30) else tone.content
+    val color = if (item.destructive) com.liquid.browser.core.Palette.danger(tone.content.luminance() > 0.5f) else tone.content
     Row(
-        modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp).height(46.dp),
+        // 系統字體放大時可以長到兩行，不截斷
+        modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 4.dp).heightIn(min = 38.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(item.label, Modifier.weight(1f), color = color, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.label, Modifier.weight(1f), color = color, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (item.icon != null) Sym(item.icon, color, 20.dp, Modifier.padding(start = 12.dp))
     }
 }

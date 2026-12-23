@@ -606,23 +606,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
         // 寫到一半被系統結束也不會留下壞掉的 session.json
         val text = json.toString()
         // 總覽卡片的縮圖也存起來（JPEG，背景執行緒壓縮），還原後卡片不會一片空白
-        val thumbs = if (thumbnails) list.map { it.thumbnail?.asAndroidBitmap() } else null
+        val thumbs = if (thumbnails) list.mapNotNull { t -> t.thumbnail?.asAndroidBitmap()?.let { thumbName(t.url) to it } }.toMap() else null
+        val keep = list.mapTo(HashSet()) { thumbName(it.url) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val tmp = java.io.File(sessionFile.path + ".tmp")
                 tmp.writeText(text)
                 if (!tmp.renameTo(sessionFile)) { sessionFile.delete(); tmp.renameTo(sessionFile) }
             }
-            // 沒有重存縮圖時舊縮圖的順序可能已經對不上：刪掉（還原後卡片空白，總比顯示錯的網頁好）
-            thumbDir.deleteRecursively()
+            // 縮圖以網址命名，不會對錯網頁；只刪掉已經沒有分頁在用的（以前每次換頁都整批刪掉，閃退或被系統結束後總覽一片空白）
+            thumbDir.listFiles()?.forEach { if (it.name !in keep) it.delete() }
             if (thumbs == null) return@launch
             thumbDir.mkdirs()
-            thumbs.forEachIndexed { i, b ->
-                b?.let { bmp -> runCatching { java.io.File(thumbDir, "$i.jpg").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) } } }
-            }
+            thumbs.forEach { (name, bmp) -> runCatching { java.io.File(thumbDir, name).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) } } }
         }
     }
 
+    private fun thumbName(url: String) = java.util.UUID.nameUUIDFromBytes(url.toByteArray()).toString() + ".jpg"
     private val thumbDir = java.io.File(app.cacheDir, "session_thumbs")
 
     /** 還原上次的分頁；沒有可還原的回傳 false。只有目前分頁會立即載入 */
@@ -638,7 +638,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
             }
             tabs.add(tab)
             // 縮圖在背景執行緒解碼（開 App 時不卡主執行緒）
-            val file = java.io.File(thumbDir, "$i.jpg")
+            val file = java.io.File(thumbDir, thumbName(tab.url))
             viewModelScope.launch {
                 val bmp = withContext(Dispatchers.IO) { android.graphics.BitmapFactory.decodeFile(file.path)?.asImageBitmap() }
                 if (tab.thumbnail == null) tab.thumbnail = bmp
@@ -856,57 +856,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
         }
     }
 
-    /**
-     * 以圖搜尋（Google 智慧鏡頭）：圖片縮到長邊 1000px 後以 multipart 上傳，
-     * 取得轉址後的結果網址再交給分頁開啟（不經過中繼頁，返回鍵不會重複上傳）。
-     * Cookie 走該分頁自己的設定檔（無痕分頁與一般分頁分開）：上傳產生的工作階段 Cookie 要寫回 WebView，結果頁才讀得到圖片。
-     */
-    fun searchByImage(tab: Tab, uri: Uri) {
-        viewModelScope.launch {
-            val ua = tab.webView.settings.userAgentString
-            val cm = Downloads.cookieManager(tab.incognito)
-            val endpoint = "https://lens.google.com/v3/upload?ep=ccm&s=4&st=${System.currentTimeMillis()}"
-            val cookies = cm.getCookie(endpoint)
-            val result = runCatching {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val jpeg = downscaleJpeg(uri)
-                    val boundary = "----liquid${System.nanoTime()}"
-                    val conn = java.net.URL(endpoint)
-                        .openConnection() as java.net.HttpURLConnection
-                    conn.instanceFollowRedirects = false
-                    conn.doOutput = true
-                    conn.setRequestProperty("User-Agent", ua)
-                    if (cookies != null) conn.setRequestProperty("Cookie", cookies)
-                    conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-                    conn.outputStream.use {
-                        it.write("--$boundary\r\nContent-Disposition: form-data; name=\"encoded_image\"; filename=\"image.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n".toByteArray())
-                        it.write(jpeg)
-                        it.write("\r\n--$boundary--\r\n".toByteArray())
-                    }
-                    val location = conn.getHeaderField("Location")
-                    conn.headerFields["Set-Cookie"]?.forEach { cm.setCookie(endpoint, it) }
-                    conn.disconnect()
-                    location ?: error("HTTP ${conn.responseCode}")
-                }
-            }
-            result.onSuccess { tab.load(it) }.onFailure { showToast(t("圖片搜尋失敗")) }
-        }
-    }
-
-    private fun downscaleJpeg(uri: Uri): ByteArray {
-        val resolver = getApplication<Application>().contentResolver
-        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri).use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1000) sample *= 2
-        val raw = resolver.openInputStream(uri).use {
-            android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
-        } ?: error(t("無法解碼圖片"))
-        val scale = minOf(1f, 1000f / maxOf(raw.width, raw.height))
-        val bmp = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt(), (raw.height * scale).toInt(), true) else raw
-        return java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
-    }
-
     fun saveImage(tab: Tab, url: String) {
         val task = download(tab, url, Downloads.fileName(url, null, null))
         showToast(if (task != null) t("已開始儲存圖片") else t("無法儲存這張圖片"))
@@ -1046,16 +995,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
         if (tab == current) showToast(t("已阻擋彈出視窗"))
         tab.unblockLastTap()
     }
-
-    /** 用原生播放器播放偵測到的影片（繞過網頁上擋住控制列的廣告層，可全螢幕、手勢、倍速） */
-    fun playSniffed(tab: Tab, src: String) = openPlayer(
-        PlayerRequest(
-            url = src, title = tab.title.ifBlank { tab.domain },
-            referer = tab.url.takeIf { it.startsWith("http") },
-            userAgent = tab.webView.settings.userAgentString,
-            cookies = Downloads.cookieManager(tab.incognito).getCookie(src),
-        ),
-    )
 
     // 彈出視窗開的新分頁：網址要等 WebView 開始載入才知道，先標成 about:blank，等待期間顯示空白網頁而不是首頁（否則會先閃一下首頁）
     // 彈窗先在背景開：第一個網址確定不是廣告才切過去（onPopupReady），是廣告就直接關掉，畫面不會閃一下白頁或廣告

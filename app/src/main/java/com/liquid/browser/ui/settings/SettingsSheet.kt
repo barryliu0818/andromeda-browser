@@ -1,5 +1,6 @@
 package com.liquid.browser.ui.settings
 
+import androidx.compose.ui.graphics.luminance
 import com.liquid.browser.ui.SymButton
 import com.liquid.browser.browser.Translator
 import com.liquid.browser.data.BarLayout
@@ -565,7 +566,7 @@ private fun fileKind(t: DlTask): Pair<String, Color> {
 @Composable
 private fun DownloadCard(t: DlTask, tone: Tone, accent: Color, modifier: Modifier, picked: Set<Long>, onPick: (Long) -> Unit) {
     val context = LocalContext.current
-    val red = Color(0xFFFF3B30)
+    val red = Palette.danger(tone.content.luminance() > 0.5f)
     val (icon, kindColor) = fileKind(t)
     val finished = t.status == DlStatus.Done
     val selecting = picked.isNotEmpty()
@@ -602,7 +603,7 @@ private fun DownloadCard(t: DlTask, tone: Tone, accent: Color, modifier: Modifie
             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                 Text(t.name, color = tone.content, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Text(
-                    statusLine(context, t),
+                    statusLine(context, t, selecting),
                     color = if (t.status == DlStatus.Failed) red else Palette.Gray, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -673,10 +674,10 @@ private fun RowButton(icon: String, label: String, tone: Tone, onClick: () -> Un
         Sym(icon, tone.content.copy(alpha = 0.8f), 22.dp)
     }
 
-private fun statusLine(context: Context, t: DlTask): String = when (t.status) {
+private fun statusLine(context: Context, t: DlTask, selecting: Boolean): String = when (t.status) {
     DlStatus.Done -> buildString {
         append(if (t.isHls) t("影片") else Formatter.formatShortFileSize(context, t.total.coerceAtLeast(t.done)))
-        append(t("・點一下開啟"))
+        if (!selecting) append(t("・點一下開啟"))
     }
     DlStatus.Failed -> t("下載失敗：%1\$s", t.error.orEmpty())
     DlStatus.Paused -> t("已暫停")
@@ -735,7 +736,7 @@ private fun KeyField(label: String, value: String, hint: String, tone: Tone, acc
             if (text.isNotEmpty()) Text(
                 t("刪除"),
                 Modifier.clip(CircleShape).clickable(onClickLabel = t("刪除金鑰")) { text = ""; onSave("") }.padding(horizontal = 10.dp, vertical = 10.dp),
-                color = Color(0xFFFF3B30), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                color = Palette.danger(tone.content.luminance() > 0.5f), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(
                 if (text.isEmpty()) t("貼上") else t("更換"),
@@ -756,10 +757,6 @@ private fun KeyField(label: String, value: String, hint: String, tone: Tone, acc
         if (hint.isNotEmpty()) Text(hint, Modifier.padding(top = 4.dp), color = Palette.Gray, fontSize = 12.sp)
     }
 }
-
-@Composable
-private fun Section(text: String, tone: Tone) =
-    Text(text, Modifier.padding(top = 20.dp, bottom = 4.dp), color = tone.content.copy(alpha = 0.55f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
 private fun TextButton(text: String, color: Color, onClick: () -> Unit) =

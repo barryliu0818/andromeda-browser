@@ -1,5 +1,6 @@
 package com.liquid.browser.ui.browser
 
+import androidx.compose.foundation.layout.RowScope
 import com.liquid.browser.core.t
 
 import android.content.Context
@@ -146,7 +147,9 @@ private fun PageMenuHeader(tab: Tab, vm: BrowserViewModel, tone: Tone, menu: Men
     val context = LocalContext.current
     val dismiss = menu::dismiss
     val bookmarked by remember(tab.url) { vm.isBookmarked(tab.url) }.collectAsState(false)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.SpaceBetween) {
+    // 四顆平分寬度；系統字體放大時改成一排兩顆（以前擠在一排，最後一顆「閱讀器」整個被擠出選單外）
+    val perRow = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) 2 else 4
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), maxItemsInEachRow = perRow) {
         // 分享、書籤：在選單內推入下一層
         QuickButton("ios_share", t("分享"), tone) {
             menu.enter(MenuItem(t("分享"), sub = listOf(
@@ -198,14 +201,14 @@ private fun PageMenuHeader(tab: Tab, vm: BrowserViewModel, tone: Tone, menu: Men
 
 /** 選單頂部的圓形快捷鈕（非玻璃：選單本身已是玻璃，避免玻璃疊在動畫 layer 裡）。 */
 @Composable
-private fun QuickButton(icon: String, label: String, tone: Tone, active: Boolean = false, onClick: () -> Unit) {
+private fun RowScope.QuickButton(icon: String, label: String, tone: Tone, active: Boolean = false, onClick: () -> Unit) {
     val accent = accent
-    Column(Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.size(48.dp).clip(CircleShape).background(if (active) androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer else androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest),
             Alignment.Center,
         ) { Sym(icon, if (active) accent else tone.content, 22.dp) }
-        Text(label, Modifier.padding(top = 4.dp), color = tone.content, fontSize = 11.sp, maxLines = 1)
+        Text(label, Modifier.padding(top = 4.dp), color = tone.content, fontSize = 11.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

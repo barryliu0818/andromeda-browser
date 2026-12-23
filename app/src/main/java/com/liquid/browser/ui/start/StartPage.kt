@@ -433,7 +433,7 @@ private fun FavoriteDialog(title: String, initialName: String, initialUrl: Strin
             Text(title, color = content, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             FieldBox(t("名稱"), name, content, accent) { name = it }
             FieldBox(t("網址"), url, content, accent, uri = true) { url = it }
-            if (url.isNotBlank() && !valid) Text(t("請輸入網址，例如 example.com"), Modifier.padding(top = 6.dp), color = Color(0xFFFF3B30), fontSize = 13.sp)
+            if (url.isNotBlank() && !valid) Text(t("請輸入網址，例如 example.com"), Modifier.padding(top = 6.dp), color = Palette.danger(dark), fontSize = 13.sp)
             Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp)).background(content.copy(alpha = 0.08f)).clickable(onClick = onDismiss), Alignment.Center) {
                     Text(t("取消"), color = content, fontSize = 16.sp)
@@ -571,49 +571,6 @@ private fun EngineGlow(engine: SearchEngine, dark: Boolean) {
             val radius = size.width * r
             drawCircle(Brush.radialGradient(listOf(colors[i].value, Color.Transparent), center, radius), radius, center)
         }
-    }
-}
-
-@Composable
-fun SectionTitle(text: String, content: Color, top: Dp = 0.dp) =
-    Text(text, Modifier.padding(top = top, bottom = 14.dp), color = content, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-
-/** 4 欄常用網站格子；每個圖示以小延遲依序淡入。 */
-@Composable
-fun TopSites(sites: List<Visit>, icons: Map<String, String>, content: Color, modifier: Modifier = Modifier, onPick: (String) -> Unit) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        sites.chunked(4).forEachIndexed { r, row ->
-            Row(Modifier.fillMaxWidth()) {
-                row.forEachIndexed { c, site ->
-                    val appear = remember { Animatable(0f) }
-                    LaunchedEffect(Unit) {
-                        delay((r * 4 + c) * 30L)
-                        appear.animateTo(1f, Motion.standard())
-                    }
-                    SiteTile(
-                        site, icons, content,
-                        Modifier.weight(1f).graphicsLayer {
-                            alpha = appear.value
-                            translationY = (1f - appear.value) * 12.dp.toPx()
-                        },
-                    ) { onPick(site.url) }
-                }
-                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SiteTile(site: Visit, icons: Map<String, String>, content: Color, modifier: Modifier, onClick: () -> Unit) {
-    val host = Uri.parse(site.url).host?.removePrefix("www.").orEmpty()
-    Column(modifier.clickable(onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally) {
-        SiteIcon(host, icons, Dimens.Tile, Dimens.TileRadius)
-        // 跟常用網站格子一樣：兩行、置中、同樣的行高
-        Text(
-            site.title.ifBlank { host }, Modifier.padding(top = 6.dp).widthIn(max = 76.dp),
-            color = content, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, lineHeight = 15.sp,
-        )
     }
 }
 

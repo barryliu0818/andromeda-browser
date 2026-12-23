@@ -555,6 +555,22 @@ object ExtensionHost {
         runCatching { w.destroy() }
     }
 
+    private val goneAt = ArrayDeque<Long>()
+    private var restartPosted = false
+
+    /** 背景程式的渲染程序沒了：清掉，稍後重新啟動。一分鐘內超過 20 次（某個擴充一啟動就掛）就不再重啟，等下次 [sync] */
+    private fun backgroundGone(w: WebView) {
+        backgrounds.entries.firstOrNull { it.value === w }?.let { stop(it.key) }
+        val now = android.os.SystemClock.uptimeMillis()
+        goneAt.addLast(now)
+        while (now - goneAt.first() > 60_000) goneAt.removeFirst()
+        if (goneAt.size > 20) return
+        // 好幾個背景程式會一起掛：只排一次重啟
+        if (restartPosted) return
+        restartPosted = true
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ restartPosted = false; sync() }, 1_000)
+    }
+
     private fun backgroundReady(from: End) {
         if (from !is PageEnd || backgrounds[from.sid] !== from.view) return
         readyBg.add(from.sid)
@@ -614,6 +630,12 @@ object ExtensionHost {
         addPageShim(w)
         w.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = serve(request.url)
+
+            // 所有網頁共用一個渲染程序：它掛掉時只要有一個 WebView 沒處理，系統就把整個 App 結束（分頁那邊處理了也沒用）
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (background) backgroundGone(view) else onClose?.invoke()
+                return true
+            }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (sidOfHost(request.url.host) != null) return false

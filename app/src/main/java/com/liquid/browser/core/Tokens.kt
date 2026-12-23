@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.dp
 object Motion {
     const val ShortMs = 200
     const val MediumMs = 280
-    const val LongMs = 350
 
     /** 自適應色調深淺切換時間 */
     const val ToneMs = 250
@@ -169,7 +168,9 @@ object Palette {
         grayLight = l.onSurfaceVariant, grayDark = d.onSurfaceVariant, ink = l.onSurface,
     )
 
-    // 固定配色（小米 HyperOS 設定頁取色），不跟桌布變：灰底 #F3F3F8、白卡、藍 #3478F6、灰字 #999999
+    // 固定配色（小米 HyperOS 設定頁取色），不跟桌布變：灰底 #F3F3F8、白卡、藍 #3478F6。
+    // 灰字沒照抄小米的 #999999：在灰底上對比只有 2.6:1，小字看不清；改成同色系、對比 4.5:1 以上的灰。
+    // 深色的卡片（surfaceContainerHigh）比面板底（#1C1C1E）亮一階，才看得出分組
     private val HyperLight = lightColorScheme(
         primary = Color(0xFF3478F6), onPrimary = Color.White,
         primaryContainer = Color(0xFFE3EDFE), onPrimaryContainer = Color(0xFF0D4FD0),
@@ -177,7 +178,7 @@ object Palette {
         background = Color(0xFFF3F3F8), surface = Color(0xFFF3F3F8), onSurface = Color.Black, onBackground = Color.Black,
         surfaceContainerLowest = Color.White, surfaceContainerLow = Color.White, surfaceContainer = Color.White,
         surfaceContainerHigh = Color.White, surfaceContainerHighest = Color(0xFFE5E5E9),
-        onSurfaceVariant = Color(0xFF999999), outline = Color(0xFFD9D9DE), outlineVariant = Color(0xFFE5E5E9),
+        onSurfaceVariant = Color(0xFF6C6C72), outline = Color(0xFFD9D9DE), outlineVariant = Color(0xFFE5E5E9),
     )
     private val HyperDark = darkColorScheme(
         primary = Color(0xFF3D86F7), onPrimary = Color.White,
@@ -185,8 +186,8 @@ object Palette {
         secondaryContainer = Color(0xFF1B3A6E), onSecondaryContainer = Color(0xFFD6E4FF),
         background = Color.Black, surface = Color.Black, onSurface = Color.White, onBackground = Color.White,
         surfaceContainerLowest = Color(0xFF1C1C1E), surfaceContainerLow = Color(0xFF1C1C1E), surfaceContainer = Color(0xFF242426),
-        surfaceContainerHigh = Color(0xFF1C1C1E), surfaceContainerHighest = Color(0xFF2C2C2E),
-        onSurfaceVariant = Color(0xFF8C8C8C), outline = Color(0xFF3A3A3C), outlineVariant = Color(0xFF2C2C2E),
+        surfaceContainerHigh = Color(0xFF2C2C2E), surfaceContainerHighest = Color(0xFF3A3A3C),
+        onSurfaceVariant = Color(0xFF98989F), outline = Color(0xFF3A3A3C), outlineVariant = Color(0xFF2C2C2E),
     )
 
     @Suppress("UNUSED_PARAMETER") fun light(context: Context): ColorScheme = HyperLight
@@ -209,4 +210,6 @@ object Palette {
     /** 次要文字、圖示 */
     val Gray: Color get() = if (dark) colors.grayDark else colors.grayLight
     val Ink: Color get() = colors.ink
+    /** 危險動作、錯誤的文字（圖示底色仍用 #FF3B30；當文字時對比只有 3.5:1，所以文字另用深／淺一階的紅） */
+    fun danger(onDark: Boolean): Color = if (onDark) Color(0xFFFF6961) else Color(0xFFD70015)
 }

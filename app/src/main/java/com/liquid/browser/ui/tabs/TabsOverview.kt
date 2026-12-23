@@ -1,5 +1,6 @@
 package com.liquid.browser.ui.tabs
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -104,6 +105,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun TabsOverview(vm: BrowserViewModel, transition: OverviewTransition, onOpen: (Tab) -> Unit, onNew: () -> Unit, onDone: () -> Unit, onLibrary: (Rect) -> Unit) {
     val haze = rememberHazeState()
+    val icons by vm.icons.collectAsState()
     val scope = rememberCoroutineScope()
     val dark = isSystemInDarkTheme() || vm.incognitoMode
     val tone = if (vm.incognitoMode) Tone.Incognito else if (dark) Tone.Dark else Tone.Light
@@ -191,7 +193,7 @@ fun TabsOverview(vm: BrowserViewModel, transition: OverviewTransition, onOpen: (
             ) {
                 items(list, key = { it.id }) { t ->
                     TabCard(
-                        t, t == vm.current, haze, tone, dark,
+                        t, t == vm.current, haze, tone, dark, icons,
                         Modifier.animateItem().swipeToDismiss { vm.close(t) }.reorderItem(reorder, t.id)
                             // 轉場中：飛行中的那張先隱藏，其他卡片跟著進度淡入／淡出
                             .then(
@@ -342,6 +344,7 @@ private fun TabCard(
     haze: HazeState,
     tone: Tone,
     dark: Boolean,
+    icons: Map<String, String>,
     modifier: Modifier,
     onBounds: (Rect) -> Unit,
     onOpen: () -> Unit,
@@ -372,6 +375,14 @@ private fun TabCard(
         ) {
             t.thumbnail?.let {
                 Image(it, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
+            }
+            // 還沒有縮圖（剛還原、從來沒打開過）：顯示網站圖示與網域，不留一片空白
+            if (t.thumbnail == null && !t.isBlank) Column(
+                Modifier.align(Alignment.Center).padding(horizontal = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val host = t.domain.removePrefix("www.")
+                com.liquid.browser.ui.start.SiteIcon(host, icons, 48.dp, 12.dp)
+                Text(host, Modifier.padding(top = 10.dp), color = Palette.Gray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (t.isBlank) Text(t("起始頁"), Modifier.align(Alignment.Center), color = Palette.Gray, fontSize = 14.sp)
         }

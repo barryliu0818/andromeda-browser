@@ -138,7 +138,7 @@ fun GroupRow(
         }
         Column(Modifier.weight(1f)) {
             Text(
-                title, color = titleColor ?: if (destructive) Color(0xFFFF3B30) else tone.content,
+                title, color = titleColor ?: if (destructive) Palette.danger(tone.content.luminance() > 0.5f) else tone.content,
                 fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrEmpty()) Text(subtitle, color = Palette.Gray, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

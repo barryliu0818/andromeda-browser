@@ -307,29 +307,6 @@ fun LiquidGlass(
 }
 
 /**
- * 取樣視窗某區域的平均亮度（0～1），供自適應色調使用。
- * PixelCopy 在 RenderThread 完成，主執行緒只讀 24×4 像素，成本可忽略。
- */
-suspend fun sampleLuminance(activity: Activity, rect: android.graphics.Rect): Float? {
-    if (rect.width() <= 0 || rect.height() <= 0) return null
-    val bmp = Bitmap.createBitmap(24, 4, Bitmap.Config.ARGB_8888)
-    // 視窗沒有畫面時（App 進背景、螢幕關閉、多工切換）PixelCopy 會直接丟例外：當作取樣失敗，不能讓 App 閃退
-    val ok = suspendCancellableCoroutine { c ->
-        runCatching {
-            PixelCopy.request(activity.window, rect, bmp, { c.resume(it == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper()))
-        }.onFailure { c.resume(false) }
-    }
-    if (!ok) return null
-    var sum = 0f
-    for (x in 0 until 24) for (y in 0 until 4) {
-        val p = bmp.getPixel(x, y)
-        sum += 0.2126f * (p shr 16 and 0xFF) + 0.7152f * (p shr 8 and 0xFF) + 0.0722f * (p and 0xFF)
-    }
-    bmp.recycle()
-    return sum / (96 * 255f)
-}
-
-/**
  * 取樣視窗某一條的主要顏色（狀態列與網頁融為一體用）：取 48×2 像素，量化後找出現最多的顏色，
  * 標題列上的 logo、文字不會把顏色弄髒（平均色會）。失敗回傳 null。
  */

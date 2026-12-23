@@ -53,4 +53,15 @@ class ExtensionsTest {
         // \Q…\E 換成逐字跳脫，「/」也要跳脫才能放進 /…/
         assertEquals("^https?:\\/\\/([^\\/]*\\.)?a\\.b(:\\d+)?\\/.*$", Extensions.jsRegex(m("*://*.a.b/*")))
     }
+
+    @Test
+    fun originRules() {
+        fun o(vararg p: String) = Extensions.originsOf(p.toList())
+        assertEquals(setOf("https://www.youtube.com"), o("https://www.youtube.com/*"))
+        assertEquals(setOf("https://b.com", "https://*.b.com", "http://b.com", "http://*.b.com"), o("*://*.b.com/*"))
+        assertEquals(setOf("https://a.com", "https://b.org"), o("https://a.com/x*", "https://b.org/*"))
+        // 看不出固定網域的一律當成所有網站，不能漏掉
+        for (p in listOf("<all_urls>", "*://*/*", "https://*/*", "*", "/^https?:\\/\\/a\\.com/", "https://www.google.*/*", "http://192.168.1.1/*", "http://a.com:8080/*", "*://a.com*"))
+            assertNull(o("https://a.com/*", p), p)
+    }
 }

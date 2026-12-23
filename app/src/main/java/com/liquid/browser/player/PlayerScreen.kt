@@ -259,7 +259,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onVideoBounds: (android.gr
             c.error?.let {
                 // 放在中央按鈕上方，不與按鈕重疊
                 Text(
-                    t("無法播放・%1\$s", it), Modifier.align(Alignment.Center).offset(y = (-96).dp).padding(horizontal = 24.dp),
+                    t("無法播放（%1\$s）", it), Modifier.align(Alignment.Center).offset(y = (-96).dp).padding(horizontal = 24.dp),
                     color = Color.White, fontSize = 15.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
