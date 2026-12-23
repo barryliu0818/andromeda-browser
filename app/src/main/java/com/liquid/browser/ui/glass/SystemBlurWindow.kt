@@ -190,11 +190,15 @@ internal class BlurDialog(context: Context, parent: CompositionContext) : Dialog
         window!!.apply {
             setWindowAnimations(0)
             clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            // 不搶焦點（鍵盤、返回鍵仍給主畫面）、視窗外的觸控交給主畫面、座標用螢幕絕對位置
+            // 不搶焦點（鍵盤、返回鍵仍給主畫面）、視窗外的觸控交給主畫面、座標用螢幕絕對位置。
+            // ALT_FOCUSABLE_IM：只設 NOT_FOCUSABLE 的視窗會被系統疊在鍵盤「上面」，網址列的玻璃會蓋住鍵盤按鍵；
+            // 小米的安全鍵盤（輸入密碼時）是禁止截圖的圖層，疊在它上面還會讓網頁在截圖、錄影裡整片變黑。
+            // 兩個旗標一起設，視窗就和主畫面一樣排在鍵盤下面；鍵盤出現時也不把視窗往上推（位置由 update 決定）
             addFlags(
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             )
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             setBackgroundDrawable(bg)
             attributes = attributes.apply { gravity = Gravity.TOP or Gravity.START; width = 1; height = 1 }
         }
