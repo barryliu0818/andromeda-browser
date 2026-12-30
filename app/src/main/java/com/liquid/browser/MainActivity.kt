@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
             val player = vm.player
             // Android 17：區域網路權限（要求一次，同意後重新載入被擋下的頁面）
             val localNet = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-                vm.localNetworkRequest?.let { tab -> if (granted) tab.webView.reload() else vm.showToast(t("未允許存取區域網路")) }
+                vm.localNetworkRequest?.let { tab -> if (granted) vm.localNetworkGranted(tab) else vm.showToast(t("未允許存取區域網路")) }
                 vm.localNetworkRequest = null
             }
             // 無痕分頁不能截圖、最近使用的 App 畫面不顯示內容（Brave／Chrome 的預設；設定可允許截圖）

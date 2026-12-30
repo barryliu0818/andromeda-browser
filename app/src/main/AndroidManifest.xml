@@ -47,8 +47,10 @@
         </intent>
     </queries>
 
+    <!-- usesCleartextTraffic：瀏覽器要能開 http 網頁（路由器、NAS 後台，以及升級 https 失敗後退回 http 的網站） -->
     <application
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="${appLabel}"

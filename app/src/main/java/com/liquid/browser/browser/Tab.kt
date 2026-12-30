@@ -127,6 +127,8 @@ class Tab(
         fun youtubeScript(): String
         /** Android 17 區域網路權限不足而無法載入（ERR_LOCAL_NETWORK_PERMISSION_MISSING） */
         fun onLocalNetworkNeeded(tab: Tab)
+        /** 主網頁的憑證無法驗證（路由器、NAS 的自簽憑證）：問使用者要不要繼續，一定要回覆 handler */
+        fun onCertError(tab: Tab, host: String, handler: android.webkit.SslErrorHandler) = handler.cancel()
         /** 網頁要位置／相機／麥克風（geolocation、getUserMedia） */
         fun onSitePermission(tab: Tab, origin: String, kinds: Set<SiteKind>, result: (Boolean) -> Unit)
         /** 分頁換到另一個網站（origin 改變） */
@@ -190,6 +192,8 @@ class Tab(
     private var shieldsHandler: ScriptHandler? = null
     /** HTTPS 升級後的網址（連不上時退回 http 用） */
     private var upgraded: String? = null
+    /** 正在開的主網頁的網站（shouldInterceptRequest 在背景執行緒寫入）：憑證錯誤時分辨是主網頁還是子資源 */
+    @Volatile private var mainHost: String? = null
     /** 網頁點擊開出來的彈窗分頁：第一個網址是廣告網站就關掉（onPageStarted） */
     var popupCheck = false
 
@@ -284,6 +288,8 @@ class Tab(
     private var touchY = 0f
 
     val isBlank get() = url.isEmpty()
+    /** WebView 真的載入過的目前網頁（正在開、還沒成功的不算）；一頁都沒有＝null */
+    val committedUrl: String? get() = web?.copyBackForwardList()?.currentItem?.url
 
     /** 原地翻譯：是否顯示譯文、已送出／已完成的段數（顯示進度用） */
     var translated by androidx.compose.runtime.mutableStateOf(false)
@@ -447,6 +453,7 @@ class Tab(
                     return true
                 }
                 if (!request.isForMainFrame) return false
+                mainHost = request.url.host // 伺服器轉址只會經過這裡
                 // 使用者腳本的安裝連結（Greasy Fork 的「安裝」）：不開成一頁原始碼，改問要不要安裝
                 if (!incognito && request.url.path.orEmpty().endsWith(".user.js")) {
                     listener.onExtensionOffer(this@Tab, request.url.toString())
@@ -487,6 +494,7 @@ class Tab(
                 ExtensionHost.serve(request.url)?.let { return it }
                 Extensions.resource(request.url, request.method, request.requestHeaders)?.let { return it }
                 val u = request.url.toString()
+                if (request.isForMainFrame) mainHost = request.url.host
                 // 廣告／追蹤阻擋：子資源符合清單就回空內容（Brave 引擎完整比對；沒有引擎時只比對網域）
                 if (!request.isForMainFrame) {
                     val page = pageHost
@@ -560,9 +568,14 @@ class Tab(
 
             // HTTPS 升級後憑證有問題：這個網站其實只有 http，退回 http（記住，這次開 App 期間不再升級）
             override fun onReceivedSslError(view: WebView, handler: android.webkit.SslErrorHandler, error: android.net.http.SslError) {
-                handler.cancel()
                 val u = error.url.orEmpty()
-                if (upgraded != null && Uri.parse(u).host == Uri.parse(upgraded).host) { upgraded = null; view.loadUrl(Shields.fallback(u)) }
+                val host = Uri.parse(u).host
+                when {
+                    upgraded != null && host == Uri.parse(upgraded).host -> { handler.cancel(); upgraded = null; view.loadUrl(Shields.fallback(u)) }
+                    // 其他情況同 Brave：主網頁先警告，使用者同意才繼續（WebView 會記住，這次開 App 期間不再問）；子資源直接擋掉
+                    host != null && host == mainHost -> listener.onCertError(this@Tab, host, handler)
+                    else -> handler.cancel()
+                }
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

@@ -118,6 +118,34 @@ fun SitePermissionDialog(vm: BrowserViewModel) {
     }
 }
 
+/** 憑證無法驗證的警告（路由器、NAS 的自簽憑證），同 Brave 的警告頁：預設返回，使用者自己決定要不要繼續 */
+@Composable
+fun CertDialog(vm: BrowserViewModel) {
+    val ask = vm.certAsk?.takeIf { it.tab == vm.current } ?: return
+    val dark = isSystemInDarkTheme()
+    val content = if (dark) Color.White else Palette.Ink
+    androidx.compose.ui.window.Dialog(onDismissRequest = { vm.answerCert(false) }) {
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Dimens.CardRadius)).background(if (dark) Palette.CardDark else Palette.CardLight).padding(20.dp)) {
+            Sym("gpp_maybe", Palette.danger(dark), 28.dp)
+            Text(t("無法驗證 %1\$s 的憑證", ask.host), Modifier.padding(top = 12.dp), color = content, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 23.sp)
+            Text(
+                t("你輸入的密碼等資料可能被他人看到。如果這是你自己的路由器或 NAS，通常可以繼續。"),
+                Modifier.padding(top = 8.dp), color = content.copy(alpha = 0.7f), fontSize = 14.sp, lineHeight = 20.sp,
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp)).background(content.copy(alpha = 0.08f)).clickable { vm.answerCert(true) },
+                    Alignment.Center,
+                ) { Text(t("仍要前往"), color = content, fontSize = 16.sp) }
+                Box(
+                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(14.dp)).background(accent).clickable { vm.answerCert(false) },
+                    Alignment.Center,
+                ) { Text(t("返回"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+            }
+        }
+    }
+}
+
 /** Chromium 的提示文字（permissions_strings.grdp）：位置／相機／麥克風／相機和麥克風 */
 private fun message(kinds: Set<SiteKind>): String = when {
     SiteKind.Camera in kinds && SiteKind.Mic in kinds -> "%1\$s 想要使用你的相機和麥克風"

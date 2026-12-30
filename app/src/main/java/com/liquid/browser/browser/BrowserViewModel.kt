@@ -157,6 +157,35 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
 
     override fun onLocalNetworkNeeded(tab: Tab) { localNetworkRequest = tab }
 
+    /** 剛同意的權限要過一下子才會生效，馬上重新載入會再被擋一次 */
+    fun localNetworkGranted(tab: Tab) {
+        viewModelScope.launch { delay(800); if (tab in tabs) tab.webView.reload() }
+    }
+
+    /** 等使用者決定要不要繼續的憑證警告（CertDialog；只在那個分頁顯示） */
+    class CertAsk(val tab: Tab, val host: String, val handler: android.webkit.SslErrorHandler)
+    var certAsk by mutableStateOf<CertAsk?>(null)
+        private set
+
+    override fun onCertError(tab: Tab, host: String, handler: android.webkit.SslErrorHandler) {
+        certAsk?.handler?.cancel()
+        certAsk = CertAsk(tab, host, handler)
+    }
+
+    fun answerCert(proceed: Boolean) {
+        val a = certAsk ?: return
+        certAsk = null
+        if (proceed) return a.handler.proceed()
+        a.handler.cancel()
+        // 返回：留在原本的網頁；沒有上一頁就回到來源頁或起始頁（不留一個空白頁）
+        val shown = a.tab.committedUrl
+        when {
+            shown != null -> a.tab.url = shown
+            a.tab.opener != null && a.tab == current -> backFromFirstPage(a.tab)
+            else -> { a.tab.url = ""; a.tab.title = "" }
+        }
+    }
+
     // ── 網站權限（位置／相機／麥克風）與檔案上傳：照 Brave（Chromium）──
     /** 排隊中的權限對話框：一次只顯示一個（目前分頁的第一個），同 Chromium PermissionDialogController */
     val permissionQueue = mutableStateListOf<SitePermissionAsk>()
@@ -559,6 +588,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
         tabs.forEach { if (it.opener == tab) it.opener = null }
         tab.destroyWebView()
         permissionQueue.filter { it.tab == tab }.forEach { permissionQueue.remove(it); it.result(false) }
+        certAsk?.takeIf { it.tab == tab }?.let { certAsk = null; it.handler.cancel() }
         pruneSitePermissions()
         val left = siblings - tab
         // 最後一個無痕分頁關閉時刪除無痕 Profile，Cookie 與儲存資料一併清除
