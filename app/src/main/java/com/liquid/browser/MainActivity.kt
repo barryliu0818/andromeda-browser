@@ -26,6 +26,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -126,7 +127,11 @@ class MainActivity : ComponentActivity() {
             val scheme = androidx.compose.runtime.remember(darkTheme) {
                 if (darkTheme) com.liquid.browser.core.Palette.dark(this) else com.liquid.browser.core.Palette.light(this)
             }
-            androidx.compose.material3.MaterialTheme(colorScheme = scheme) {
+            // Material 3 內文預設字距 0.5sp，套到標題、按鈕上整個 App 的字都偏鬆；iOS 的系統字在這些大小接近 0
+            val type = androidx.compose.runtime.remember { androidx.compose.material3.Typography().run { copy(bodyLarge = bodyLarge.copy(letterSpacing = 0.sp)) } }
+            androidx.compose.material3.MaterialTheme(colorScheme = scheme, typography = type) {
+            // 按下立即變色、放開淡出（iOS 清單列的回饋），取代 Android 的水波紋
+            CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides com.liquid.browser.ui.PressHighlight) {
             val settings by vm.settings.collectAsState()
             // 介面語言：設定變更時立即套用（讀過 t() 的畫面會重組）
             LaunchedEffect(settings.appLang) { com.liquid.browser.core.I18n.apply(settings.appLang) }
@@ -189,6 +194,7 @@ class MainActivity : ComponentActivity() {
                         onNormal = { vm.tabs.lastOrNull { !it.incognito }?.let(vm::select) ?: vm.newTab(incognito = false) },
                     )
                 }
+            }
             }
             }
         }

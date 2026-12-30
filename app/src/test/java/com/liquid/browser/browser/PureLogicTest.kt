@@ -20,6 +20,19 @@ class PureLogicTest {
         assertEquals("example.com", baseDomain("example.com"))
     }
 
+    /** 手勢放開後的落點（切換分頁、關面板）：甩動方向算數，拖過頭往回甩要取消 */
+    @Test
+    fun gestureProjection() {
+        val project = com.liquid.browser.core.Motion::project
+        assertEquals(499f, project(1000f), 1f)
+        val w = 1000f
+        assertTrue(-50f + project(-900f) < -w * 0.3f, "輕甩就切換")
+        assertTrue(-400f + project(0f) < -w * 0.3f, "慢慢拖過門檻也切換")
+        assertTrue(-400f + project(900f) > -w * 0.3f, "拖過頭又往回甩＝取消")
+        val rubber = com.liquid.browser.core.Motion::rubber
+        assertTrue(rubber(0f, w) > rubber(200f, w) && rubber(200f, w) > rubber(600f, w), "越拉越重")
+    }
+
     @Test
     fun userScriptVersions() {
         // 使用者腳本更新：遠端版本較新才重裝

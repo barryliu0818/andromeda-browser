@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
 import kotlin.math.roundToInt
 import com.liquid.browser.core.Motion
 import kotlinx.coroutines.launch
@@ -73,15 +75,25 @@ class Reorder<K : Any>(
 @Composable
 fun <K : Any> Modifier.reorderItem(reorder: Reorder<K>, key: K, onDrop: () -> Unit = {}): Modifier {
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val active = reorder.dragging == key
+    // 放手後從手指的位置滑進格子（以前瞬間跳回去）；放大也是漸變
+    val settle = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val scale by animateFloatAsState(if (active) 1.04f else 1f, Motion.standard(), label = "lift")
+    val lifted = active || settle.value != Offset.Zero || scale != 1f
+    val drop = {
+        val from = reorder.translation(key)
+        reorder.end()
+        scope.launch { settle.snapTo(from); settle.animateTo(Offset.Zero, Motion.standard()) }
+    }
     // 只有拖曳中才加 graphicsLayer（放大浮起）：常駐的 layer 會讓內部的原生 backdrop 玻璃取樣不到底下內容
     return this
-        .zIndex(if (active) 1f else 0f)
+        .zIndex(if (lifted) 1f else 0f)
         .offset {
-            val t = reorder.translation(key)
+            val t = reorder.translation(key) + settle.value
             IntOffset(t.x.roundToInt(), t.y.roundToInt())
         }
-        .then(if (active) Modifier.graphicsLayer { scaleX = 1.04f; scaleY = 1.04f } else Modifier)
+        .then(if (lifted) Modifier.graphicsLayer { scaleX = scale; scaleY = scale } else Modifier)
         .pointerInput(key) {
             detectDragGesturesAfterLongPress(
                 onDragStart = {
@@ -89,8 +101,8 @@ fun <K : Any> Modifier.reorderItem(reorder: Reorder<K>, key: K, onDrop: () -> Un
                     reorder.start(key, it)
                 },
                 onDrag = { change, d -> change.consume(); reorder.drag(d) },
-                onDragEnd = { reorder.end(); onDrop() },
-                onDragCancel = { reorder.end() },
+                onDragEnd = { drop(); onDrop() },
+                onDragCancel = { drop() },
             )
         }
 }
@@ -112,11 +124,16 @@ fun Modifier.swipeToDismiss(onDismiss: () -> Unit): Modifier {
             rememberDraggableState { d -> scope.launch { dx.snapTo((dx.value + d).coerceAtMost(0f)) } },
             Orientation.Horizontal,
             onDragStopped = { v ->
-                if (dx.value < -threshold || v < -1500f) {
-                    dx.animateTo(-width * 1.2f, Motion.timed(Motion.ShortMs))
+                // 依預計停下的位置決定（往回甩＝反悔）；滑出去、彈回都接著手指的速度
+                if (dx.value < 0f && dx.value + Motion.project(v) < -threshold) {
+                    dx.updateBounds(lowerBound = -width * 1.2f)
+                    dx.animateTo(-width * 1.2f, Motion.standard(), v)
                     onDismiss()
                     dx.snapTo(0f)
-                } else dx.animateTo(0f, Motion.standard())
+                } else {
+                    dx.updateBounds(upperBound = 0f)
+                    dx.animateTo(0f, Motion.standard(), v)
+                }
             },
         )
 }

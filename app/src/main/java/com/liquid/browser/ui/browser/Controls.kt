@@ -374,7 +374,7 @@ interface PillGestures {
     fun onEnd(velocity: Velocity)
 }
 
-private fun Modifier.pillDrag(enabled: Boolean, g: PillGestures) = pointerInput(enabled) {
+private fun Modifier.pillDrag(enabled: Boolean, g: PillGestures) = pointerInput(enabled, g) { // g 每個分頁一個：少了它，切換分頁後手勢還綁在舊分頁，下一次滑動沒反應
     if (!enabled) return@pointerInput
     val tracker = VelocityTracker()
     var total = Offset.Zero
@@ -390,6 +390,8 @@ private fun Modifier.pillDrag(enabled: Boolean, g: PillGestures) = pointerInput(
         change.consume()
         // 膠囊本身會跟手移動，所以用累計位移而非區域座標計算速度
         total += d
+        // 觸控取樣比畫面更新快，一個事件裡夾著好幾個點：都算進去，快甩時（只有兩三個事件）速度才準
+        change.historical.forEach { tracker.addPosition(it.uptimeMillis, total - (change.position - it.position)) }
         tracker.addPosition(change.uptimeMillis, total)
         g.onDrag(d)
     }

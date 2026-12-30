@@ -273,22 +273,29 @@ fun BrowserScreen(vm: BrowserViewModel) {
 
     // 預測式返回（Predictive Back）＝邊緣滑動導覽：左緣往右滑返回上一頁，右緣往左滑前往下一頁；
     // 前一頁的截圖跟手從側邊滑入，目前頁面帶陰影移動並有輕微視差
-    val back = remember(tab) { Animatable(0f) }
+    val back = remember(tab) { Animatable(0f).apply { updateBounds(0f, 1f) } }
     var backForward by remember(tab) { mutableStateOf(false) }
     var backShot by remember(tab) { mutableStateOf<ImageBitmap?>(null) }
     // 網頁沒有上一頁時的返回（同 Chrome／Brave）：從別的網頁開出來的分頁（Google 搜尋結果點進去開新分頁）關掉、回到原本那頁；
     // 其他回到首頁（不退出 App），原本的網頁留在分頁管理裡
     BackHandler(!tab.canGoBack && !tab.isBlank && !focused && !overview) { vm.backFromFirstPage(tab) }
     PredictiveBackHandler(tab.canGoBack && !focused && !overview) { events ->
+        // 手指的速度（每秒走多少進度）：放開後動畫接著這個速度，不會先停一下再重新加速
+        var speed = 0f
+        var at = 0L
         try {
             events.collect { e ->
+                val now = System.nanoTime()
+                if (at != 0L && now > at) speed = ((e.progress - back.value) / ((now - at) / 1e9f)).coerceIn(-6f, 6f)
+                at = now
                 if (back.value == 0f) {
                     backForward = e.swipeEdge == BackEventCompat.EDGE_RIGHT && tab.canGoForward
                     backShot = if (backForward) tab.nextShot() else tab.previousShot()
                 }
                 back.snapTo(e.progress)
             }
-            back.animateTo(1f, Motion.timed(Motion.ShortMs))
+            if (System.nanoTime() - at > 100_000_000L) speed = 0f // 停住一下才放開
+            back.animateTo(1f, Motion.pressOut(), speed.coerceAtLeast(0f))
             // 像 Chromium 的上一頁轉場：截圖一直蓋著，等目的頁提交並畫出第一幀才換回即時網頁；
             // 以前立刻歸位，會先閃一下剛離開的那頁（最多等 800ms，同網址的錨點跳轉不會改網址）
             val from = tab.url
@@ -297,12 +304,37 @@ fun BrowserScreen(vm: BrowserViewModel) {
             awaitDrawn(tab.webView)
             back.snapTo(0f)
         } catch (e: CancellationException) {
-            scope.launch { back.animateTo(0f, Motion.glass()) }
+            scope.launch { back.animateTo(0f, Motion.standard(), speed.coerceAtMost(0f)) }
             throw e
         }
     }
+    // 從總覽回到分頁的轉場進行中：網頁先在總覽底下顯示、畫好
+    var overviewLeaving by remember { mutableStateOf(false) }
+    // 從總覽回到分頁（點卡片、完成、返回鍵）：卡片放大回網頁
+    val leaveOverview: (Tab?) -> Unit = { target ->
+        if (!overviewLeaving) {
+            // 進場動畫還沒播完就返回同一個分頁：從目前的位置折返，不跳到終點再倒回來
+            val reverse = ov.active && target == ov.tab
+            overviewLeaving = true
+            ov.tab = target
+            ov.from = null
+            ov.active = true
+            scope.launch {
+                if (!reverse) ov.progress.snapTo(1f)
+                // 先切到目標分頁：網頁在總覽底下接上、排版、畫好（被總覽蓋住看不到）。
+                // 以前等動畫結束才切，網頁在飛行卡片消失的同一幀才接上畫面，看得到它重新排版
+                if (target != null) vm.select(target) else vm.newTab()
+                ov.progress.animateTo(0f, Motion.overview())
+                // 網頁真的畫出一幀後才拿掉總覽與飛行卡片（最多等 300ms），換回即時網頁時不閃、不跳
+                vm.current?.takeIf { !it.isBlank }?.let { awaitDrawn(it.webView) }
+                overview = false
+                ov.active = false
+                overviewLeaving = false
+            }
+        }
+    }
     BackHandler(focused) { cancel() }
-    BackHandler(overview) { overview = false }
+    BackHandler(overview) { leaveOverview(vm.current) }
     BackHandler(finding) { tab.clearFind(); finding = false }
     BackHandler(vm.controlsHidden) { vm.controlsHidden = false }
     BackHandler(menu.open) { menu.back() }
@@ -312,8 +344,6 @@ fun BrowserScreen(vm: BrowserViewModel) {
 
     // 分頁總覽的 shared element 轉場：網頁縮成卡片飛到網格中的位置；點卡片反向放大；新分頁從＋長出
     // 先非同步擷取縮圖（PixelCopy，約 1 幀），拿到後才開始轉場，飛行卡片一開始就有畫面、不會卡頓
-    // 從總覽回到分頁的轉場進行中：網頁先在總覽底下顯示、畫好
-    var overviewLeaving by remember { mutableStateOf(false) }
     val enterOverview: (Rect?) -> Unit = { from ->
         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
         tab.snapshot {
@@ -327,6 +357,7 @@ fun BrowserScreen(vm: BrowserViewModel) {
                 // 否則動畫時鐘已經在走，前 45ms 的動作直接被跳過，看起來就是一頓
                 androidx.compose.runtime.withFrameNanos {}
                 androidx.compose.runtime.withFrameNanos {}
+                if (overviewLeaving) return@launch // 剛點開就按返回：不要蓋掉返回的動畫
                 ov.progress.animateTo(1f, Motion.overview())
                 ov.active = false
                 ov.from = null
@@ -340,31 +371,13 @@ fun BrowserScreen(vm: BrowserViewModel) {
         // 網頁從狀態列下方開始，縮圖也是；飛行卡片的全螢幕位置對齊網頁區域
         val statusPx = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
         val fullRect = Rect(0f, if (ov.tab?.isBlank == false) statusPx else 0f, size.x, size.y)
-        val leave: (Tab?) -> Unit = { target ->
-            ov.tab = target
-            ov.from = null
-            ov.active = true
-            scope.launch {
-                ov.progress.snapTo(1f)
-                // 先切到目標分頁：網頁在總覽底下接上、排版、畫好（被總覽蓋住看不到）。
-                // 以前等動畫結束才切，網頁在飛行卡片消失的同一幀才接上畫面，看得到它重新排版
-                if (target != null) vm.select(target) else vm.newTab()
-                overviewLeaving = true
-                ov.progress.animateTo(0f, Motion.overview())
-                // 網頁真的畫出一幀後才拿掉總覽與飛行卡片（最多等 300ms），換回即時網頁時不閃、不跳
-                vm.current?.takeIf { !it.isBlank }?.let { awaitDrawn(it.webView) }
-                overview = false
-                ov.active = false
-                overviewLeaving = false
-            }
-        }
         // 擋住底下瀏覽畫面的觸控
         Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
             TabsOverview(
                 vm, ov,
-                onOpen = { leave(it) },
-                onNew = { leave(null) },
-                onDone = { leave(vm.current) },
+                onOpen = { leaveOverview(it) },
+                onNew = { leaveOverview(null) },
+                onDone = { leaveOverview(vm.current) },
                 onLibrary = { libraryAt = it },
             )
             FlyingCard(ov, fullRect, bg)
@@ -397,9 +410,9 @@ fun BrowserScreen(vm: BrowserViewModel) {
                 scope.launch {
                     when (axis) {
                         1 -> {
-                            // 第一個分頁往右滑時沒有可切換的分頁，加上阻尼
+                            // 第一個分頁往右滑時沒有可切換的分頁：越拉越重（橡皮筋）
                             val next = swipe.value + delta.x
-                            val damp = if (next > 0 && vm.neighbor(-1) == null) 0.3f else 1f
+                            val damp = if (next > 0 && delta.x > 0 && vm.neighbor(-1) == null) Motion.rubber(next, size.x) else 1f
                             swipe.snapTo(swipe.value + delta.x * damp)
                         }
                         2 -> lift.snapTo((-acc.y / (size.y * 0.45f)).coerceIn(0f, 1f))
@@ -413,9 +426,10 @@ fun BrowserScreen(vm: BrowserViewModel) {
                         1 -> {
                             val w = size.x
                             val left = vm.neighbor(-1)
-                            // 依位置或甩動速度決定；速度方向必須與拖曳方向一致
-                            val goRight = swipe.value < 0 && (swipe.value < -w * 0.3f || velocity.x < -900f)
-                            val goLeft = left != null && swipe.value > 0 && (swipe.value > w * 0.3f || velocity.x > 900f)
+                            // 依預計停下的位置決定：拖過頭又往回甩＝反悔，不切換
+                            val end = swipe.value + Motion.project(velocity.x)
+                            val goRight = swipe.value < 0 && end < -w * 0.3f
+                            val goLeft = left != null && swipe.value > 0 && end > w * 0.3f
                             // 彈簧接手指放開時的速度（Chromium 的 ToolbarSwipeLayout 也是）：甩出去不會先頓一下才加速
                             val v = velocity.x
                             // 甩得很快時臨界阻尼彈簧會衝過頭：到一個螢幕寬就停
@@ -435,7 +449,7 @@ fun BrowserScreen(vm: BrowserViewModel) {
                                 else -> swipe.animateTo(0f, Motion.standard(), v)
                             }
                         }
-                        2 -> if (lift.value > 0.3f || velocity.y < -900f) {
+                        2 -> if (lift.value + Motion.project(-velocity.y / (size.y * 0.45f)) > 0.3f) {
                             // 從手勢縮小後的位置接著飛向卡片
                             val l = lift.value
                             val w = size.x * (1f - 0.3f * l)

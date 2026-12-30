@@ -122,10 +122,15 @@ fun SitePermissionDialog(vm: BrowserViewModel) {
 @Composable
 fun CertDialog(vm: BrowserViewModel) {
     val ask = vm.certAsk?.takeIf { it.tab == vm.current } ?: return
+    val appear = remember(ask) { Animatable(if (Motion.reduced) 1f else 0f) }
+    LaunchedEffect(ask) { appear.animateTo(1f, Motion.glass()) }
     val dark = isSystemInDarkTheme()
     val content = if (dark) Color.White else Palette.Ink
     androidx.compose.ui.window.Dialog(onDismissRequest = { vm.answerCert(false) }) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(Dimens.CardRadius)).background(if (dark) Palette.CardDark else Palette.CardLight).padding(20.dp)) {
+        Column(
+            Modifier.fillMaxWidth().graphicsLayer { alpha = appear.value; val s = 0.94f + 0.06f * appear.value; scaleX = s; scaleY = s }
+                .clip(RoundedCornerShape(Dimens.CardRadius)).background(if (dark) Palette.CardDark else Palette.CardLight).padding(20.dp),
+        ) {
             Sym("gpp_maybe", Palette.danger(dark), 28.dp)
             Text(t("無法驗證 %1\$s 的憑證", ask.host), Modifier.padding(top = 12.dp), color = content, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, lineHeight = 23.sp)
             Text(

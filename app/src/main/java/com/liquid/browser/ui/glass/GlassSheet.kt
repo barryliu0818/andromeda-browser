@@ -164,7 +164,8 @@ fun GlassSheetHost(state: SheetState, haze: HazeState, tone: Tone) {
         // 手指放開：接著手指的速度用彈簧滑走或歸位（iOS 的做法）。以前一律用固定時長的曲線從零速度重新起步，
         // 甩得再快面板也是同樣的速度，手感斷一下
         fun settle(velocity: Float) {
-            if (hidden.value > 0.3f || velocity > 1200f) { fling[0] = velocity / h; state.dismiss() }
+            // 依預計停下的位置決定：往下拖過頭又往上甩＝反悔，不關閉
+            if (hidden.value + Motion.project(velocity / h) > 0.3f) { fling[0] = velocity / h; state.dismiss() }
             else scope.launch { hidden.animateTo(0f, Motion.standard(), initialVelocity = velocity / h) }
         }
         val nested = remember(content, h) {

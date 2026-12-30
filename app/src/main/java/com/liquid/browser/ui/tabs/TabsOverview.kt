@@ -162,7 +162,8 @@ fun TabsOverview(vm: BrowserViewModel, transition: OverviewTransition, onOpen: (
                 val list = vm.tabs.filter {
                     it.incognito == incognito && !it.isBlank && (query.isBlank() || it.title.contains(query, true) || it.url.contains(query, true))
                 }
-            val grid = rememberLazyGridState()
+            // 一打開就停在目前的分頁（上面多露一列）：網頁縮小後看得到自己的卡片，分頁多時不用從頭找
+            val grid = rememberLazyGridState(initialFirstVisibleItemIndex = ((list.indexOf(vm.current) / 2 - 1) * 2).coerceAtLeast(0))
             val reorder = remember(grid) {
                 Reorder<Long>(
                     positionOf = { k ->

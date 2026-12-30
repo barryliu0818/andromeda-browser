@@ -72,6 +72,15 @@ object Motion {
     /** 分頁總覽轉場（Apple sheet 曲線 350ms） */
     fun <T> overview(): FiniteAnimationSpec<T> = if (reduced) snap() else androidx.compose.animation.core.tween(350, easing = AppleSheet)
 
+    /**
+     * 手指放開後會滑到哪裡（Apple 的動量投影，跟捲動同一個減速率 0.998）：目前位置＋這個值＝預計停下的位置。
+     * 手勢要不要成立看「預計停下的位置」，不是放開的位置：輕輕一甩就成立，拖過頭又往回甩就取消
+     */
+    fun project(velocity: Float): Float = velocity / 1000f * 0.998f / (1f - 0.998f)
+
+    /** 拉過邊界時手指每移動 1，畫面跟多少：越拉越重（Apple 橡皮筋公式的導數）；over＝已經超出多少、size＝可拉的範圍 */
+    fun rubber(over: Float, size: Float): Float = 0.55f / (1f + 0.55f * over / size).let { it * it }
+
     /** 網址列滑出／滑回（跟著捲動：彈簧 response 0.3s，反方向捲動時從目前速度轉向） */
     fun <T> collapse(): FiniteAnimationSpec<T> = if (reduced) snap() else iosSpring(0.3f)
 

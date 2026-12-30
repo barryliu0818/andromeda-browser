@@ -32,17 +32,19 @@ object PressHighlight : IndicationNodeFactory {
         override fun onAttach() {
             coroutineScope.launch {
                 var pressedAt = 0L
+                var job: kotlinx.coroutines.Job? = null // 連點時取消上一次的淡出，不會在按住時變暗
                 source.interactions.collect { i ->
                     when (i) {
                         is PressInteraction.Press -> {
                             pressedAt = System.currentTimeMillis()
-                            launch { alpha.animateTo(1f, if (Motion.reduced) tween(0) else tween(60)) }
+                            job?.cancel()
+                            job = launch { alpha.animateTo(1f, if (Motion.reduced) tween(0) else tween(60)) }
                         }
-                        is PressInteraction.Release, is PressInteraction.Cancel -> launch {
+                        is PressInteraction.Release, is PressInteraction.Cancel -> { job?.cancel(); job = launch {
                             val held = System.currentTimeMillis() - pressedAt
                             if (held < 90) delay(90 - held)
                             alpha.animateTo(0f, if (Motion.reduced) tween(0) else tween(260))
-                        }
+                        } }
                     }
                 }
             }
