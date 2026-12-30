@@ -296,6 +296,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        com.liquid.browser.browser.Updater.check(this)
         vm.current?.webView?.onResume()
     }
 

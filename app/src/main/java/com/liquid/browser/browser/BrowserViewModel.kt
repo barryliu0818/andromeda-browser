@@ -730,6 +730,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
         onUserActivity?.invoke()
         // 捲到頂端一定展開
         if (tab.webView.scrollY <= 0) { collapsed = false; return }
+        // 只有手指或甩出去的慣性能移動網址列（同 Chromium）。網頁自己的捲動不算：捲到底時網址列收起、讓出的空間收回，
+        // 頁面變短會自動往回彈，以前被當成「往上捲」又把網址列叫出來，頁面變長、再收起……每 0.4 秒循環，整個畫面一閃一閃
+        if (dy == 0 || (dy > 0) != (tab.fingerDir > 0) || tab.fingerDir == 0) return
         // 跟著捲動走（Chromium BrowserControlsOffsetManager 的做法）：網址列收合程度＝累積捲動量，慣性捲動也跟著；
         // 手指放開、捲動停下時停在半路，就以彈簧動畫彈到較近的一端
         collapseTarget = null
@@ -745,6 +748,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app), Tab.Listener {
                 if (wait <= 0 && scrollTab?.touching != true) break
                 delay(wait.coerceAtLeast(50))
             }
+            scrollTab?.fingerDir = 0 // 慣性停了，之後的捲動都是網頁自己的
             if (collapse > 0f && collapse < 1f) collapsed = collapse > 0.5f
         }
     }

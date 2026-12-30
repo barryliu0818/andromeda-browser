@@ -116,7 +116,7 @@ fun pageMenu(anchor: Rect, tab: Tab, vm: BrowserViewModel, tone: Tone, context: 
             },
             MenuItem(t("擴展工具管理"), "extension", push = true) { actions.onExtensions() },
             // 設定要隨時找得到：不只在分頁總覽的資料庫鈕裡
-            MenuItem(t("設定"), "settings", push = true) { actions.onSettings() },
+            MenuItem(if (com.liquid.browser.browser.Updater.available != null) t("設定（有新版本）") else t("設定"), "settings", push = true) { actions.onSettings() },
         ),
     )
 
@@ -128,7 +128,7 @@ fun libraryMenu(anchor: Rect, actions: PageMenuActions, anchorIcon: String? = nu
         MenuItem(t("書籤與歷史紀錄"), "book", push = true) { actions.onLibrary() },
         MenuItem(t("下載項目"), "download", push = true) { actions.onDownloads() },
         MenuItem(t("擴展工具管理"), "extension", push = true) { actions.onExtensions() },
-        MenuItem(t("設定"), "settings", push = true) { actions.onSettings() },
+        MenuItem(if (com.liquid.browser.browser.Updater.available != null) t("設定（有新版本）") else t("設定"), "settings", push = true) { actions.onSettings() },
     ),
 )
 

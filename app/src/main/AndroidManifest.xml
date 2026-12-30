@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Android 17：存取區域網路（路由器、NAS 等）需使用者同意 -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <!-- 安裝下載好的 APK（新版 Orea、使用者自己下載的 App）：系統會先問要不要允許這個來源 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 下載引擎：前景服務保活＋通知列進度 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

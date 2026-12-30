@@ -285,6 +285,8 @@ class Tab(
     /** 手指還按在網頁上（網址列等放開才彈到定位） */
     var touching = false
         private set
+    /** 手指（或甩出去的慣性）把網頁往哪邊捲：1 往下、-1 往上、0 沒有。網頁自己捲動時用來分辨，見 BrowserViewModel.onScroll */
+    var fingerDir = 0
     private var touchY = 0f
 
     val isBlank get() = url.isEmpty()
@@ -728,6 +730,8 @@ class Tab(
         webView.setFindListener { active, count, done -> if (done) { findIndex = if (count == 0) 0 else active + 1; findMatches = count } }
         // 記住觸控位置，長按時用來決定預覽卡片從哪裡浮現
         webView.setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) fingerDir = 0
+            else if (e.actionMasked == android.view.MotionEvent.ACTION_MOVE && e.y != touchY) fingerDir = if (e.y < touchY) 1 else -1
             touchX = e.x
             touchY = e.y
             if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) popupCheck = false

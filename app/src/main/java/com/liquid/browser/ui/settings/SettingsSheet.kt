@@ -85,6 +85,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import com.liquid.browser.ui.accent
 import com.liquid.browser.ui.browser.ToggleRow
 import com.liquid.browser.ui.glass.Tone
+import com.liquid.browser.browser.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -111,6 +112,13 @@ fun SettingsContent(vm: BrowserViewModel, tone: Tone) {
     val red = Color(0xFFFF3B30)
     LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 48.dp)) {
         item { PageTitle(t("設定"), tone, Modifier.padding(start = 4.dp)) }
+
+        // 有新版本：放在最上面，打開設定就看得到；沒有就不佔位置
+        val update = Updater.available
+        if (update != null) item(key = "update") {
+            UpdateRow(update, 0, 1, tone)
+            if (update.notes.isNotEmpty()) GroupFooter(update.notes)
+        }
 
         // 一般：介面語言、搜尋引擎（下拉選單，不平鋪）
         item { GroupHeader(t("一般"), tone) }
@@ -461,9 +469,20 @@ fun SettingsContent(vm: BrowserViewModel, tone: Tone) {
         item { GroupHeader(t("關於"), tone) }
         item(key = "about") {
             val context = androidx.compose.ui.platform.LocalContext.current
-            val app = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }
+            val app = remember { Updater.current(context) }
             val web = remember { androidx.webkit.WebViewCompat.getCurrentWebViewPackage(context) }
-            GroupRow(0, 2, tone, "Orea", leading = { IconTile("info", Color(0xFF5856D6)) }, trailing = { Text(app, color = Palette.Gray, fontSize = 16.sp) })
+            GroupRow(
+                0, 2, tone, "Orea", leading = { IconTile("info", Color(0xFF5856D6)) },
+                subtitle = when {
+                    Updater.state == Updater.State.Checking -> t("正在檢查更新…")
+                    Updater.available != null -> t("有新版本 %1\$s", Updater.available?.version)
+                    Updater.state == Updater.State.Failed -> t("無法連線到 GitHub，點一下重試")
+                    Updater.state == Updater.State.Latest -> t("已是最新版本")
+                    else -> t("點一下檢查更新")
+                },
+                trailing = { Text(app, color = Palette.Gray, fontSize = 16.sp) },
+                onClick = { Updater.check(context, force = true) },
+            )
             GroupRow(
                 1, 2, tone, t("瀏覽器核心"), subtitle = t("Chromium（系統自動更新）"),
                 leading = { IconTile("public", Color(0xFF34C759)) },
@@ -476,6 +495,26 @@ fun SettingsContent(vm: BrowserViewModel, tone: Tone) {
             )
         }
     }
+}
+
+/** 「有新版本」：點一下下載，下載完自動開安裝畫面 */
+@Composable
+private fun UpdateRow(r: Updater.Release, index: Int, count: Int, tone: Tone) {
+    val context = LocalContext.current
+    val task = Updater.task
+    GroupRow(
+        index, count, tone, t("有新版本 %1\$s", r.version), titleColor = accent,
+        subtitle = when (task?.status) {
+            null -> t("點一下下載並安裝（%1\$s MB）", r.size / 1_048_576)
+            DlStatus.Running -> t("正在下載新版本 %1\$s", "${(task.progress * 100).toInt()}%")
+            DlStatus.Paused -> t("已暫停，點一下繼續下載")
+            DlStatus.Failed -> t("下載失敗，點一下重試")
+            DlStatus.Done -> t("已下載，點一下安裝")
+        },
+        leading = { IconTile("download", Color(0xFF34C759)) },
+        trailing = { Chevron() },
+        onClick = { Updater.install(context) },
+    )
 }
 
 /** 下載頁（頁面選單「下載項目」）：標題與總覽、進行中／已完成兩組、空白時的引導。 */

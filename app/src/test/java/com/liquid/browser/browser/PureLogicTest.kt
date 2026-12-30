@@ -20,6 +20,14 @@ class PureLogicTest {
         assertEquals("example.com", baseDomain("example.com"))
     }
 
+    @Test
+    fun updaterVersions() {
+        assertTrue(Updater.newer("0.5.137", "0.5.99"), "比數字，不是比字串")
+        assertTrue(Updater.newer("0.6", "0.5.200"))
+        assertTrue(!Updater.newer("0.5.137", "0.5.137"))
+        assertTrue(!Updater.newer("0.5.136", "0.5.137"), "舊版不提醒")
+    }
+
     /** 手勢放開後的落點（切換分頁、關面板）：甩動方向算數，拖過頭往回甩要取消 */
     @Test
     fun gestureProjection() {
